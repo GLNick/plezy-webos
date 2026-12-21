@@ -1070,13 +1070,43 @@ PYEOF
   )
   (
     cd "$stage_dir/ctrl_extract"
-    tar --format=ustar --numeric-owner --owner=0 --group=0 -czf "$stage_dir/ipk_extract/control.tar.gz" .
+    tar --format=ustar --numeric-owner --owner=0 --group=0 -czf "$stage_dir/ipk_extract/control.tar.gz" ./control
   )
-  (
-    cd "$stage_dir/ipk_extract"
-    rm -f "$out_ipk"
-    ar r "$out_ipk" debian-binary control.tar.gz data.tar.gz >/dev/null
-  )
+  # Write an ares-package-identical outer ar archive (no GNU trailing '/',
+  # live Unix mtime instead of deterministic epoch-0, mode 100644) so webOS 6
+  # pkgverifier does not reject the package with "-5: ipk verified failed".
+  python3 - "$out_ipk" "$stage_dir/ipk_extract/debian-binary" "$stage_dir/ipk_extract/control.tar.gz" "$stage_dir/ipk_extract/data.tar.gz" << 'PYEOF'
+import os
+import sys
+import time
+
+out_path = sys.argv[1]
+member_paths = sys.argv[2:]
+epoch = int(time.time())
+
+def ar_header(name: str, size: int) -> bytes:
+    hdr = (
+        f"{name:<16}"
+        f"{epoch:<12}"
+        f"{'0':<6}"
+        f"{'0':<6}"
+        f"{'100644':<8}"
+        f"{size:<10}"
+        "`\n"
+    ).encode("ascii")
+    assert len(hdr) == 60, f"Invalid ar header length: {len(hdr)}"
+    return hdr
+
+with open(out_path, "wb") as out:
+    out.write(b"!<arch>\n")
+    for p in member_paths:
+        name = os.path.basename(p)
+        data = open(p, "rb").read()
+        out.write(ar_header(name, len(data)))
+        out.write(data)
+        if len(data) % 2 != 0:
+            out.write(b"\n")
+PYEOF
 
   rm -rf "$stage_dir"
   BUILT_OUTPUTS+=("$out_ipk")

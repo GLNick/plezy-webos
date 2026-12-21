@@ -39,6 +39,44 @@ class DevicePerformance {
 
   static bool get _isWebos => Platform.isLinux && !PlatformDetector.isDesktopOS();
 
+  /// `MemAvailable` below this marks a webOS TV as tight on RAM. The LG C1 reports
+  /// ~2.55 GiB `MemTotal` but only ~506-525 MB `MemAvailable` once the compositor,
+  /// media pipeline and system services are resident, so `MemTotal` alone cannot
+  /// see the pressure.
+  static const int _tightRamAvailThresholdBytes = 768 << 20;
+
+  /// Image-cache and Skia budgets for the tight-RAM webOS tier.
+  static const int _tightRamImageCacheBytes = 40 << 20;
+  static const int _tightRamImageCacheCount = 200;
+  static const int _tightRamSkiaCacheBytes = 28 << 20;
+
+  @visibleForTesting
+  static int? debugMemAvailableBytesOverride;
+
+  /// Parses `MemAvailable` from `/proc/meminfo` text in bytes, or returns null.
+  @visibleForTesting
+  static int? parseMemAvailableBytes(String memInfoContent) {
+    final match = RegExp(r'^MemAvailable:\s+(\d+)\s*kB', caseSensitive: false, multiLine: true).firstMatch(memInfoContent);
+    if (match == null) return null;
+    final kib = int.tryParse(match.group(1)!);
+    return kib != null && kib > 0 ? kib * 1024 : null;
+  }
+
+  /// Whether [availableBytes] (`MemAvailable`) puts a webOS TV in the tight-RAM tier.
+  @visibleForTesting
+  static bool isTightRamAvailable(int? availableBytes) =>
+      availableBytes != null && availableBytes < _tightRamAvailThresholdBytes;
+
+  static Future<int?> _readLinuxAvailMemBytes() async {
+    if (debugMemAvailableBytesOverride != null) return debugMemAvailableBytesOverride;
+    try {
+      final content = await File('/proc/meminfo').readAsString();
+      return parseMemAvailableBytes(content);
+    } catch (_) {
+      return null;
+    }
+  }
+
   @visibleForTesting
   static int? debugMemTotalBytesOverride;
 
@@ -68,6 +106,8 @@ class DevicePerformance {
   bool? _is64Bit;
   bool? _isLowRam;
   int? _totalMemBytes;
+  int? _availMemBytes;
+  bool _tightRam = false;
 
   /// Get the singleton, detecting hardware signals on first call.
   /// [override] is the persisted SettingsService.visualEffects value.
@@ -97,10 +137,12 @@ class DevicePerformance {
     if (_isWebos) {
       _is64Bit = false; // webOS targets 32-bit ARM (armv7l).
       _totalMemBytes = await _readLinuxTotalMemBytes();
+      _availMemBytes = await _readLinuxAvailMemBytes();
+      _tightRam = isTightRamAvailable(_availMemBytes);
       _autoReduced = _totalMemBytes != null && _totalMemBytes! <= _webosAutoReducedMemThresholdBytes;
       // Always cap Skia's GPU resource cache on 32-bit webOS TVs so 4K compositor
       // surfaces do not exhaust the 32-bit address space or trigger OOM kills.
-      _capSkiaResourceCache();
+      _capSkiaResourceCache(_tightRam ? _tightRamSkiaCacheBytes : 48 << 20);
     }
   }
 
@@ -109,9 +151,9 @@ class DevicePerformance {
   /// drives LMK kills on 2GB boxes (#1349). PlezyActivity can't set this cap as
   /// a shell arg because FlutterLoader appends its own threshold after it; a
   /// flutter/skia override sticks. Impeller ignores it.
-  static void _capSkiaResourceCache() {
+  static void _capSkiaResourceCache([int maxBytes = 48 << 20]) {
     try {
-      SystemChannels.skia.invokeMethod<void>('Skia.setResourceCacheMaxBytes', 48 << 20).ignore();
+      SystemChannels.skia.invokeMethod<void>('Skia.setResourceCacheMaxBytes', maxBytes).ignore();
     } catch (_) {
       // Ignore if ServicesBinding is not yet initialized (e.g., isolated unit tests).
     }
@@ -120,6 +162,15 @@ class DevicePerformance {
   /// Total device RAM as reported by the platform, or null off-Android /
   /// before init. Used to scale memory-watchdog thresholds to the device.
   static int? get totalMemBytes => _singleton.instance?._totalMemBytes;
+
+  /// `MemAvailable` sampled at startup on webOS, or null elsewhere / before init.
+  static int? get availMemBytes => _singleton.instance?._availMemBytes;
+
+  /// True on a webOS TV whose startup `MemAvailable` is under 768 MiB (LG C1
+  /// class). Drives the tight image-cache / Skia budgets and the 720p, smaller-
+  /// cache libass profile. Independent of the visual-effects override and of
+  /// [isReduced]: artwork decode sizes are deliberately left untouched.
+  static bool get isTightRam => _singleton.instance?._tightRam ?? false;
 
   /// Auto-detected low-end hardware (32-bit process / low-RAM / ≤2.2 GiB),
   /// independent of the visual-effects override. Use this for decisions tied to
@@ -227,6 +278,11 @@ class DevicePerformance {
     final cache = PaintingBinding.instance.imageCache;
     if (_isWebos) {
       final mem = totalMemBytes;
+      if (isTightRam) {
+        cache.maximumSize = _tightRamImageCacheCount;
+        cache.maximumSizeBytes = _tightRamImageCacheBytes;
+        return;
+      }
       if (isReduced || (mem != null && mem <= _lowMemThresholdBytes)) {
         cache.maximumSize = 400;
         cache.maximumSizeBytes = 64 << 20; // 64MB on ≤2.2 GiB webOS TVs
@@ -299,6 +355,8 @@ class DevicePerformance {
       if (instance._is64Bit != null) (instance._is64Bit! ? '64-bit' : '32-bit'),
       if (instance._isLowRam != null) 'lowRam:${instance._isLowRam}',
       if (instance._totalMemBytes != null) '${(instance._totalMemBytes! / (1024 * 1024 * 1024)).toStringAsFixed(1)}GiB',
+      if (instance._availMemBytes != null)
+        'avail:${(instance._availMemBytes! / (1024 * 1024)).round()}MiB${instance._tightRam ? ' tight' : ''}',
     ];
     if (instance._override != VisualEffectsSetting.auto) {
       return signals.isEmpty ? '$tier (forced)' : '$tier (forced; hw: ${signals.join(', ')})';
@@ -307,11 +365,12 @@ class DevicePerformance {
   }
 
   @visibleForTesting
-  static void debugReset({bool? autoReduced, VisualEffectsSetting? override, int? totalMemBytes}) {
+  static void debugReset({bool? autoReduced, VisualEffectsSetting? override, int? totalMemBytes, int? availMemBytes}) {
     _displayBudgetFactor = 1.0;
     debugDisplayShortestSideOverride = null;
     debugMemTotalBytesOverride = null;
-    if (autoReduced == null && override == null && totalMemBytes == null) {
+    debugMemAvailableBytesOverride = null;
+    if (autoReduced == null && override == null && totalMemBytes == null && availMemBytes == null) {
       _singleton.debugReset();
       return;
     }
@@ -320,5 +379,9 @@ class DevicePerformance {
     if (autoReduced != null) instance._autoReduced = autoReduced;
     if (override != null) instance._override = override;
     if (totalMemBytes != null) instance._totalMemBytes = totalMemBytes;
+    if (availMemBytes != null) {
+      instance._availMemBytes = availMemBytes;
+      instance._tightRam = isTightRamAvailable(availMemBytes);
+    }
   }
 }

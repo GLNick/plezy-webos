@@ -174,7 +174,20 @@ class MediaImageHelper {
   /// [getOptimizedImageUrl] and [getMemCacheDimensions], so the fetch and the
   /// decode cannot disagree.
   static double artworkPixelRatio(BuildContext context, {ImageType imageType = ImageType.poster}) {
-    final dpr = _displayPixelRatio(context);
+    var dpr = _displayPixelRatio(context);
+    if (imageType == ImageType.thumb && Platform.isLinux && !PlatformDetector.isDesktopOS()) {
+      // On 1080p webOS TV surfaces (1280x720 logical scaled 1.5x onto 1920x1080),
+      // _displayPixelRatio excludes webOS from _tvMinDpr=2.0 to keep posters and
+      // backdrops lean. Small 16:9 episode thumbs (e.g. 144x81 EpisodeCard) then
+      // decode at ~360x202 and look pixelated on 55"+ 4K panels. Floor thumb DPR
+      // to _tvMinDpr (2.0) on >=1080p webOS surfaces so thumbs match Android TV /
+      // Apple TV sharpness (~440x248) without inflating backdrop/poster RAM.
+      try {
+        if (View.of(context).physicalSize.width >= 1800) {
+          dpr = max(dpr, _tvMinDpr);
+        }
+      } catch (_) {}
+    }
     return dpr * _supersampleFor(imageType, dpr);
   }
 

@@ -35,6 +35,16 @@ class _VideoWidgetState extends State<_VideoWidget> {
   }
 
   @override
+  void dispose() {
+    // A layout change (e.g. full screen -> small box) replaces this state
+    // with a new one for the same texture. Stop the post-frame callback chain
+    // and any pending move timer so a stale state cannot overwrite the video rect.
+    _resetRect(false);
+    widget.player.removeWidgetState(widget.textureId, this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     bool ready = widget.player.isReady(widget.textureId);
     if (!ready) {
@@ -48,6 +58,9 @@ class _VideoWidgetState extends State<_VideoWidget> {
   }
 
   void _afterFrameLayout(_) {
+    if (!mounted) {
+      return;
+    }
     bool ready = widget.player.isReady(widget.textureId);
     final box = _videoBoxKey.currentContext?.findRenderObject() as RenderBox?;
     if (box != null) {
@@ -70,6 +83,8 @@ class _VideoWidgetState extends State<_VideoWidget> {
   }
 
   final int kMovingTimerMiliseconds = 100;
+  // Twice: on webOS 6 the transparent hole may take more than one frame to reach the screen.
+  static const List<int> kReplaceDelaysMs = <int>[300, 1000];
   TimerStage _timerStage = TimerStage.init;
   bool _moving = false;
   double _x = 0;
@@ -133,6 +148,17 @@ class _VideoWidgetState extends State<_VideoWidget> {
           // stop moving
           _resetRect(false);
           setState(() {});
+          // Place the video again once the transparent hole is back on screen.
+          // On webOS 6, a placement sent while moving can reach the compositor
+          // while the area is still opaque, leaving the video hidden until
+          // placed again.
+          for (final int ms in kReplaceDelaysMs) {
+            Future<void>.delayed(Duration(milliseconds: ms), () {
+              if (mounted && _exported && !_moving) {
+                widget.player.viewRect(widget.textureId, _x, _y, _w, _h);
+              }
+            });
+          }
         }
       }
     });
@@ -460,6 +486,13 @@ class VideoPlayerWebOs extends VideoPlayerPlatform {
   //-----------------------------------------------------------------//
   void addWidgetState(int texId, _VideoWidgetState state) {
     _widgetStates[texId] = state;
+  }
+
+  void removeWidgetState(int texId, _VideoWidgetState state) {
+    // Only remove if not already replaced by the state of a newer widget.
+    if (identical(_widgetStates[texId], state)) {
+      _widgetStates.remove(texId);
+    }
   }
 
   Future<void> viewRect(int texId, double x, double y, double w, double h) {

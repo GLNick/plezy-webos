@@ -36,7 +36,11 @@ class WebOSServiceChannel extends LS2ServicePlatform {
     try {
       await methodChannel.invokeMethod<void>('cancel', null);
     } catch (exception) {
-      debugPrint((exception as PlatformException).message);
+      // Not every failure is a PlatformException (e.g. MissingPluginException
+      // when the channel has no 'cancel' handler).
+      debugPrint(exception is PlatformException
+          ? exception.message
+          : exception.toString());
     }
   }
 

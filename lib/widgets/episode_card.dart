@@ -322,9 +322,32 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
       );
     }
     if (episode.thumbPath != null) {
+      final fallbackThumb = _episodeFallbackThumb(episode);
       return OptimizedMediaImage.thumb(
         client: widget.client,
         imagePath: episode.thumbPath,
+        fit: BoxFit.cover,
+        placeholder: (context, url) => const PlaceholderContainer(),
+        errorWidget: (context, url, error) {
+          if (fallbackThumb != null) {
+            return OptimizedMediaImage.thumb(
+              client: widget.client,
+              imagePath: fallbackThumb,
+              fit: BoxFit.cover,
+              placeholder: (context, url) => const PlaceholderContainer(),
+              errorWidget: (context, url, error) =>
+                  const PlaceholderContainer(child: AppIcon(Symbols.movie_rounded, fill: 1, size: 32)),
+            );
+          }
+          return const PlaceholderContainer(child: AppIcon(Symbols.movie_rounded, fill: 1, size: 32));
+        },
+      );
+    }
+    final fallbackThumb = _episodeFallbackThumb(episode);
+    if (fallbackThumb != null) {
+      return OptimizedMediaImage.thumb(
+        client: widget.client,
+        imagePath: fallbackThumb,
         fit: BoxFit.cover,
         placeholder: (context, url) => const PlaceholderContainer(),
         errorWidget: (context, url, error) =>
@@ -332,6 +355,14 @@ class _EpisodeCardState extends State<EpisodeCard> with ContextMenuTapMixin<Epis
       );
     }
     return const PlaceholderContainer(child: AppIcon(Symbols.movie_rounded, fill: 1, size: 32));
+  }
+
+  static String? _episodeFallbackThumb(MediaItem episode) {
+    final candidate = episode.parentThumbPath ?? episode.grandparentThumbPath;
+    if (candidate == null || candidate.isEmpty || candidate == episode.thumbPath) {
+      return null;
+    }
+    return candidate;
   }
 }
 

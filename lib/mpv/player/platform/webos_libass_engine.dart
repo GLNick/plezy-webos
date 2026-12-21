@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../../services/device_performance.dart';
 import '../../../utils/app_logger.dart';
 import 'webos_subtitle_engine.dart';
 
@@ -19,6 +20,13 @@ import 'webos_subtitle_engine.dart';
 const bool kWebosLibassEnabled = bool.fromEnvironment('WEBOS_LIBASS', defaultValue: false);
 
 const String kWebosAssDefaultFontAsset = 'assets/go-noto-current-regular.ttf';
+
+/// libass cache limits and render frame ceiling used on tight-RAM webOS TVs
+/// (see [DevicePerformance.isTightRam]); defaults are 512 glyphs / 16 MB / 1080p.
+const int kWebosAssTightRamGlyphMax = 256;
+const int kWebosAssTightRamBitmapMaxMb = 8;
+const int kWebosAssTightRamFrameW = 1280;
+const int kWebosAssTightRamFrameH = 720;
 const String kWebosAssHangulFontAsset = 'assets/go-noto-kurrent-hangul.ttf';
 const String kWebosAssDefaultFontFamily = 'Liberation Sans';
 const List<String> kWebosAssBundledExtraFonts = <String>[
@@ -290,6 +298,8 @@ typedef _CreateDart = Pointer<Void> Function();
 typedef _DestroyNative = Void Function(Pointer<Void> ctx);
 typedef _DestroyDart = void Function(Pointer<Void> ctx);
 typedef _SetFrameSizeNative = Void Function(Pointer<Void> ctx, Int32 w, Int32 h);
+typedef _SetCacheLimitsNative = Void Function(Pointer<Void> ctx, Int32 glyphMax, Int32 bitmapMaxMb);
+typedef _SetCacheLimitsDart = void Function(Pointer<Void> ctx, int glyphMax, int bitmapMaxMb);
 typedef _SetFrameSizeDart = void Function(Pointer<Void> ctx, int w, int h);
 typedef _SetStorageSizeNative = Void Function(Pointer<Void> ctx, Int32 w, Int32 h);
 typedef _SetStorageSizeDart = void Function(Pointer<Void> ctx, int w, int h);
@@ -446,6 +456,18 @@ void _webosLibassWorkerMain(Map<String, Object?> initArgs) {
       'error': 'plezy_ass_create() returned nullptr ($loadedPath)',
     });
     return;
+  }
+
+  if (initArgs['tightRam'] == true) {
+    // Tight-RAM webOS TVs (C1 ~506-525 MB MemAvailable): halve libass' glyph and
+    // bitmap caches (default 512 glyphs / 16 MB). Optional symbol: older
+    // libplezy_ass.so builds simply keep their defaults.
+    try {
+      final setCacheLimits = lib.lookupFunction<_SetCacheLimitsNative, _SetCacheLimitsDart>(
+        'plezy_ass_set_cache_limits',
+      );
+      setCacheLimits(ctx, kWebosAssTightRamGlyphMax, kWebosAssTightRamBitmapMaxMb);
+    } catch (_) {}
   }
 
   // Scratch layout: [outRegionCount (1), outRects (8), outByteLen (1)] = 10 * Int32
@@ -839,6 +861,7 @@ class WebosLibassIsolateBackend implements WebosLibassBackend {
         <String, Object?>{
           'replyPort': replyPort.sendPort,
           'exeDir': exeDir,
+          'tightRam': WebosLibassController.isTightRamProfile,
         },
         debugName: 'WebosLibassWorker',
       );
@@ -1134,6 +1157,30 @@ class WebosLibassIsolateBackend implements WebosLibassBackend {
 /// Coordinates native libass state, font selection/fallback, geometry/margins,
 /// latest-wins frame rendering, and safe post-frame [ui.Image] disposal.
 class WebosLibassController {
+  /// Test hook: forces the tight-RAM profile on or off (null = auto-detect).
+  @visibleForTesting
+  static bool? debugTightRamOverride;
+
+  /// Whether this device renders libass at the reduced 720p frame with tightened caches.
+  static bool get isTightRamProfile => debugTightRamOverride ?? DevicePerformance.isTightRam;
+
+  /// Caps a render frame to 1920x1080 and, on tight-RAM devices, to 1280x720
+  /// (aspect preserved). 720p RGBA staging is ~55% smaller than 1080p; the
+  /// overlay scales the frame up to the viewport at paint time.
+  @visibleForTesting
+  static (int, int) capFrameSize(int width, int height, {required bool tightRam}) {
+    var w = width;
+    var h = height;
+    final maxW = tightRam ? kWebosAssTightRamFrameW : 1920;
+    final maxH = tightRam ? kWebosAssTightRamFrameH : 1080;
+    if (w > maxW || h > maxH) {
+      final scale = math.min(maxW / w, maxH / h);
+      w = (w * scale).round().clamp(1, maxW);
+      h = (h * scale).round().clamp(1, maxH);
+    }
+    return (w, h);
+  }
+
   final WebosLibassBackend _backend;
   final WebosLibassPixelDecoder _pixelDecoder;
   final String? Function(String assetRelPath) _assetPathResolver;
@@ -1226,6 +1273,10 @@ class WebosLibassController {
 
     _registerBundledExtraFonts();
     _applyFontsIfNeeded(force: true);
+    if (isTightRamProfile) {
+      _frameW = kWebosAssTightRamFrameW;
+      _frameH = kWebosAssTightRamFrameH;
+    }
     _backend.setFrameSize(_frameW, _frameH);
     _backend.setUseMargins(_useMargins);
     _backend.setFontScale(_fontScale, selective: _selectiveFontScale);
@@ -1501,13 +1552,7 @@ class WebosLibassController {
 
   void updateViewportSize(int width, int height) {
     if (!isAvailable || width <= 0 || height <= 0) return;
-    int w = width;
-    int h = height;
-    if (w > 1920 || h > 1080) {
-      final scale = math.min(1920.0 / w, 1080.0 / h);
-      w = (w * scale).round().clamp(1, 1920);
-      h = (h * scale).round().clamp(1, 1080);
-    }
+    final (w, h) = capFrameSize(width, height, tightRam: isTightRamProfile);
     if (w == _frameW && h == _frameH) return;
     _frameW = w;
     _frameH = h;
@@ -1979,6 +2024,9 @@ class _WebosLibassOverlayState extends State<WebosLibassOverlay> with SingleTick
               }
               final scaleX = maxW / frame.frameWidth;
               final scaleY = maxH / frame.frameHeight;
+              // A reduced (720p) frame is upscaled to the viewport: smooth it
+              // instead of nearest-neighbour blocks. Full-size frames stay 1:1.
+              final upscaled = frame.frameWidth < maxW * effectiveDpr - 1;
               return SizedBox(
                 width: maxW,
                 height: maxH,
@@ -2004,7 +2052,7 @@ class _WebosLibassOverlayState extends State<WebosLibassOverlay> with SingleTick
                               image: region.image,
                               fit: BoxFit.none,
                               scale: 1.0,
-                              filterQuality: FilterQuality.none,
+                              filterQuality: upscaled ? FilterQuality.low : FilterQuality.none,
                             ),
                           ),
                       ],
