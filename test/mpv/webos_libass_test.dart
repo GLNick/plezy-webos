@@ -1673,5 +1673,142 @@ void main() {
       player.libassController!.setActiveTrack(3, language: 'jpn');
       expect(player.libassActiveListenable!.value, isTrue);
     });
+
+    test('notifySeek(holdBlankUntilTick: true) blanks libass frame without flashing target subtitle', () async {
+      final clock = WebosSubtitleClock.instance;
+      clock.debugReset();
+      addTearDown(clock.debugReset);
+
+      final fakeBackend = _FakeLibassBackend();
+      fakeBackend.onRender = (_, __, ___) async => WebosLibassRenderedFrame(
+        status: WebosLibassFrameStatus.ready,
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+        frameWidth: 1920,
+        frameHeight: 1080,
+        rgbaBytes: Uint8List(4 * 4 * 4),
+      );
+      final ctrl = WebosLibassController(
+        backendFactory: () => fakeBackend,
+        pixelDecoder: (bytes, w, h) async => _createTestImageSync(4, 4),
+      );
+      addTearDown(ctrl.dispose);
+
+      expect(await ctrl.initialize(), isTrue);
+      ctrl.setVideoReady(true);
+      ctrl.setActiveTrack(1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      ctrl.requestRender(5000, forceRender: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(ctrl.currentFrame.value, isNotNull);
+      final rendersBeforeSeek = ctrl.debugRenderCount;
+
+      clock.notifySeek(91000, holdBlankUntilTick: true);
+      ctrl.notifySeek(91000, holdBlankUntilTick: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(clock.isSeekingBlank, isTrue);
+      expect(ctrl.currentFrame.value, isNull);
+      expect(ctrl.debugRenderCount, rendersBeforeSeek);
+
+      clock.reportPlayerPosition(86000, isPlaying: true, rate: 1.0);
+      expect(clock.isSeekingBlank, isFalse);
+      ctrl.requestRender(clock.currentPositionMs, forceRender: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(ctrl.debugRenderCount, greaterThan(rendersBeforeSeek));
+    });
+
+    test('PlayerWebos wires sub-delay property into WebosSubtitleClock', () async {
+      final clock = WebosSubtitleClock.instance;
+      clock.debugReset();
+      addTearDown(clock.debugReset);
+
+      final fakePlatform = _SeekFakeVideoPlayerPlatform();
+      final player = PlayerWebos(platformOverride: fakePlatform);
+      addTearDown(player.dispose);
+
+      clock.reportPlayerPosition(10000, isPlaying: false, rate: 1.0);
+      final baseline = clock.currentPositionMs;
+
+      await player.setProperty('sub-delay', '0.5');
+      expect(await player.getProperty('sub-delay'), '0.5');
+      expect(clock.subDelayMs, 500);
+      expect(clock.currentPositionMs, baseline - 500);
+
+      await player.setProperty('sub-delay', '-0.25');
+      expect(clock.subDelayMs, -250);
+      expect(clock.currentPositionMs, baseline + 250);
+    });
+
+    test('WebosMkvSubtitleExtractor uses TrackEntry DefaultDuration for zlib+laced ASS blocks', () {
+      Uint8List ebmlEl(List<int> id, List<int> body) {
+        final len = body.length;
+        final sizeBytes = len < 0x7F
+            ? <int>[0x80 | len]
+            : <int>[0x40 | ((len >> 8) & 0x3F), len & 0xFF];
+        return Uint8List.fromList(<int>[...id, ...sizeBytes, ...body]);
+      }
+
+      const defaultDurNs = 2500000000;
+      final defaultDurBytes = <int>[
+        (defaultDurNs >> 24) & 0xFF,
+        (defaultDurNs >> 16) & 0xFF,
+        (defaultDurNs >> 8) & 0xFF,
+        defaultDurNs & 0xFF,
+      ];
+      final compEl = ebmlEl([0x50, 0x34], ebmlEl([0x42, 0x54], [0]));
+      final encEl = ebmlEl([0x62, 0x40], compEl);
+      final encsEl = ebmlEl([0x6D, 0x80], encEl);
+      final trackEntry = ebmlEl([0xAE], <int>[
+        ...ebmlEl([0xD7], [3]),
+        ...ebmlEl([0x83], [0x11]),
+        ...ebmlEl([0x86], utf8.encode('S_TEXT/ASS')),
+        ...ebmlEl([0x23, 0xE3, 0x83], defaultDurBytes),
+        ...encsEl,
+      ]);
+
+      final received = <({String text, int startMs, int durMs})>[];
+      final extractor = WebosMkvSubtitleExtractor(
+        url: 'http://127.0.0.1:1/zlib.mkv',
+        headers: null,
+        getCurrentPositionMs: () => 0,
+        onCuesUpdated: () {},
+        onRawAssChunk: (_, bytes, startMs, durMs) {
+          received.add((text: utf8.decode(bytes), startMs: startMs, durMs: durMs));
+        },
+        skipDartAssParsing: true,
+      );
+      addTearDown(() => extractor.dispose(deferPgsDispose: false));
+
+      extractor.debugParseTracksElement(trackEntry);
+      extractor.setActiveTrackNumber(3);
+
+      final z1 = zlib.encode(utf8.encode('1,0,Default,,0,0,0,,Line One'));
+      final z2 = zlib.encode(utf8.encode('2,0,Default,,0,0,0,,Line Two'));
+      final simpleBlockBody = <int>[
+        0x83,
+        0x00, 0x00,
+        0x02,
+        0x01,
+        z1.length,
+        ...z1,
+        ...z2,
+      ];
+      final cluster = ebmlEl([0x1F, 0x43, 0xB6, 0x75], <int>[
+        ...ebmlEl([0xE7], [0x03, 0xE8]),
+        ...ebmlEl([0xA3], simpleBlockBody),
+      ]);
+
+      extractor.debugConsumeBuffer(cluster);
+      expect(received.length, 2);
+      expect(received[0].text, '1,0,Default,,0,0,0,,Line One');
+      expect(received[0].startMs, 1000);
+      expect(received[0].durMs, 2500);
+      expect(received[1].text, '2,0,Default,,0,0,0,,Line Two');
+      expect(received[1].durMs, 2500);
+    });
   });
 }

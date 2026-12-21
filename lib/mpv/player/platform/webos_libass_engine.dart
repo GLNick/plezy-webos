@@ -1493,9 +1493,18 @@ class WebosLibassController {
     }
   }
 
-  void notifySeek(int targetPosMs) {
+  void notifySeek(int targetPosMs, {bool holdBlankUntilTick = false}) {
     if (_disposed) return;
     _lastRequestedPosMs = targetPosMs;
+    if (holdBlankUntilTick) {
+      // Clear any pre-seek frame and wait for the first real post-seek hardware
+      // timestamp instead of optimistically rendering at targetPosMs (which
+      // flashes the target subtitle when NDL snaps back to an earlier keyframe).
+      _renderEpoch++;
+      _pendingRender = null;
+      _replaceCurrentFrame(null);
+      return;
+    }
     requestRender(targetPosMs, forceRender: true);
   }
 
@@ -1621,7 +1630,7 @@ class WebosLibassController {
   }
 
   void _requestForcedRefreshIfActive() {
-    if (activeForOverlay.value) {
+    if (activeForOverlay.value && !WebosSubtitleClock.instance.isSeekingBlank) {
       requestRender(_lastRequestedPosMs, forceRender: true);
     }
   }
@@ -1870,7 +1879,7 @@ class _WebosLibassOverlayState extends State<WebosLibassOverlay> with SingleTick
     WebosSubtitleClock.instance.addListener(_onClockChanged);
     _syncTicker();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
+      if (mounted && !WebosSubtitleClock.instance.isSeekingBlank) {
         widget.controller.requestRender(_currentPosMs(), forceRender: true);
       }
     });
@@ -1883,7 +1892,7 @@ class _WebosLibassOverlayState extends State<WebosLibassOverlay> with SingleTick
       _lastSentViewportW = 0;
       _lastSentViewportH = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
+        if (mounted && !WebosSubtitleClock.instance.isSeekingBlank) {
           widget.controller.requestRender(_currentPosMs(), forceRender: true);
         }
       });
@@ -1928,6 +1937,7 @@ class _WebosLibassOverlayState extends State<WebosLibassOverlay> with SingleTick
     _wasAwaitingSeek = isAwaiting;
 
     _syncTicker();
+    if (clock.isSeekingBlank) return;
     widget.controller.requestRender(_currentPosMs(), forceRender: stateTransition);
   }
 

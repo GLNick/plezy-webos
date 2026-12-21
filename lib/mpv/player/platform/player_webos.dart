@@ -364,6 +364,7 @@ class PlayerWebos extends PlayerBase {
   Future<void>? _libassInitInFlight;
   int _debugLibassBackendSpawnCount = 0;
   bool _subUseMargins;
+  double _subDelaySeconds = 0.0;
   double _subFontSize;
   String _subAssOverrideMode;
   final VideoPlayerPlatform? _platformOverride;
@@ -1970,8 +1971,8 @@ class PlayerWebos extends PlayerBase {
       _saw702Error = false;
       _targetResumeStartMs = targetPosMs;
       _openStartedAt = DateTime.now();
-      WebosSubtitleClock.instance.notifySeek(targetPosMs);
-      _libassController?.notifySeek(targetPosMs);
+      WebosSubtitleClock.instance.notifySeek(targetPosMs, holdBlankUntilTick: true);
+      _libassController?.notifySeek(targetPosMs, holdBlankUntilTick: true);
       // Preserve _mkvExtractor (fed via lastRawMkvUrl) so ASS/PGS extraction continues seamlessly.
       _mkvExtractor?.notifySeek(targetPosMs);
 
@@ -2144,8 +2145,9 @@ class PlayerWebos extends PlayerBase {
     final target = sourcePositionFor(position);
     final targetMs = target.inMilliseconds;
     final preSeekMs = sourcePositionFor(currentPosition).inMilliseconds;
-    WebosSubtitleClock.instance.notifySeek(targetMs);
-    _libassController?.notifySeek(targetMs);
+    final blankDuringSeek = state.playing;
+    WebosSubtitleClock.instance.notifySeek(targetMs, holdBlankUntilTick: blankDuringSeek);
+    _libassController?.notifySeek(targetMs, holdBlankUntilTick: blankDuringSeek);
 
     final texId = _textureId;
     final sourceId = _currentSourceId;
@@ -2430,6 +2432,12 @@ class PlayerWebos extends PlayerBase {
         _subUseMargins = (value == 'yes');
         _libassController?.setUseMargins(_subUseMargins);
         break;
+      case 'sub-delay':
+        final delaySec = double.tryParse(value) ?? 0.0;
+        _subDelaySeconds = delaySec.isFinite ? delaySec : 0.0;
+        WebosSubtitleClock.instance.setSubDelayMs((_subDelaySeconds * 1000).round());
+        _refreshActiveSubtitleCues();
+        break;
       case 'sub-font-size':
         final parsed = double.tryParse(value);
         if (parsed != null && parsed > 0) {
@@ -2699,6 +2707,8 @@ class PlayerWebos extends PlayerBase {
         return (state.duration.inMilliseconds / 1000.0).toString();
       case 'seekable':
         return state.seekable ? 'yes' : 'no';
+      case 'sub-delay':
+        return _subDelaySeconds.toString();
       case 'hwdec-current':
         return 'webos-ndl-hw';
       default:
@@ -2731,6 +2741,8 @@ class PlayerWebos extends PlayerBase {
     _disposing = true;
     _sourceCounter++;
     _currentSourceId = null;
+    _subDelaySeconds = 0.0;
+    WebosSubtitleClock.instance.setSubDelayMs(0);
     await _teardownActiveTexture();
     final inFlightInit = _libassInitInFlight;
     if (inFlightInit != null) {
