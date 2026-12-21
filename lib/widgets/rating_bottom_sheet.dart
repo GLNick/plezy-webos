@@ -28,6 +28,14 @@ import 'clickable_cursor.dart';
 class RatingBottomSheet extends StatefulWidget {
   final MediaItem item;
   final MediaServerClient? serverClient;
+
+  /// Optional subtitle displayed above the rating rows (e.g. "Show Name · Season 1").
+  final String? subtitle;
+
+  /// Optional item used for tracker ID resolution (e.g. a completed episode
+  /// resolving to its exact AniList/MAL season/cour entry while [item] targets
+  /// the Plex show).
+  final MediaItem? trackerItem;
   final ValueChanged<double>? onServerRatingChanged;
   final ValueChanged<bool>? onServerFavoriteChanged;
 
@@ -35,6 +43,8 @@ class RatingBottomSheet extends StatefulWidget {
     super.key,
     required this.item,
     required this.serverClient,
+    this.subtitle,
+    this.trackerItem,
     this.onServerRatingChanged,
     this.onServerFavoriteChanged,
   });
@@ -112,6 +122,19 @@ class _RatingBottomSheetState extends State<RatingBottomSheet> {
             shrinkWrap: true,
             padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
             children: [
+              if (widget.subtitle != null && widget.subtitle!.trim().isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+                  child: Text(
+                    widget.subtitle!.trim(),
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               if (showServerRow)
                 _buildServerRow(
                   widget.serverClient!,
@@ -435,7 +458,7 @@ class _RatingBottomSheetState extends State<RatingBottomSheet> {
     final client = widget.serverClient;
     if (client == null) throw const TrackerRatingUnavailableException('tracker');
     _resolver ??= TrackerIdResolver(client, needsFribb: () => _resolverNeedsFribb);
-    final ctx = await _resolver!.resolveForRating(widget.item);
+    final ctx = await _resolver!.resolveForRating(widget.trackerItem ?? widget.item);
     if (ctx == null) throw const TrackerRatingUnavailableException('tracker');
     return ctx;
   }

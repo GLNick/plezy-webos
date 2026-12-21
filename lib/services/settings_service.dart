@@ -828,6 +828,10 @@ class SettingsService extends BaseSharedPreferencesService {
   static const resumeMusicOnLaunch = BoolPref('resume_music_on_launch', defaultValue: true);
   static const autoPlayNextEpisode = BoolPref('auto_play_next_episode', defaultValue: true);
 
+  /// Open the rating sheet right after closing the player when an anime
+  /// tracker (AniList/MAL) marks a newly finished show/season as completed.
+  static const promptRateCompletedAnime = BoolPref('prompt_rate_completed_anime');
+
   /// Shuffled video queues start every episode at 0:00 instead of resuming
   /// from the server-side view offset (#2303). Off preserves resume behavior.
   static const shuffleStartsFromBeginning = BoolPref('shuffle_starts_from_beginning');
@@ -1556,6 +1560,7 @@ class SettingsService extends BaseSharedPreferencesService {
     musicVolume,
     resumeMusicOnLaunch,
     autoPlayNextEpisode,
+    promptRateCompletedAnime,
     playNextCountdown,
     shuffleStartsFromBeginning,
     gestureBrightnessSwipe,

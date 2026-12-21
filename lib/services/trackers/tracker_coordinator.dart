@@ -10,6 +10,7 @@ import '../../models/trackers/tracker_context.dart';
 import '../../utils/app_logger.dart';
 import '../../media/episode_collection.dart';
 import 'anime_episode_progress_resolver.dart';
+import 'anime_list_tracker_base.dart';
 import 'anime_lists_index.dart';
 import 'anilist/anilist_tracker.dart';
 import 'fribb_index.dart';
@@ -22,6 +23,8 @@ import 'tracker_exceptions.dart';
 import 'tracker_id_resolver.dart';
 import 'tracker_write_queue.dart';
 import 'trakt/trakt_tracker.dart';
+
+export 'anime_list_tracker_base.dart' show AnimeCompletedEvent;
 
 /// The single seam through which every tracker write leaves the app.
 ///
@@ -46,7 +49,23 @@ class TrackerCoordinator {
   static TrackerCoordinator? _instance;
   static TrackerCoordinator get instance => _instance ??= TrackerCoordinator._();
 
-  TrackerCoordinator._();
+  TrackerCoordinator._() {
+    MalTracker.instance.onAnimeEntryCompleted = _emitAnimeCompleted;
+    AnilistTracker.instance.onAnimeEntryCompleted = _emitAnimeCompleted;
+  }
+
+  final StreamController<AnimeCompletedEvent> _animeCompletedController =
+      StreamController<AnimeCompletedEvent>.broadcast();
+
+  /// Broadcasts whenever AniList or MAL marks a previously-uncompleted anime
+  /// entry (season, cour, or movie) as completed.
+  Stream<AnimeCompletedEvent> get animeCompletedStream => _animeCompletedController.stream;
+
+  void _emitAnimeCompleted(AnimeCompletedEvent event) {
+    if (!_animeCompletedController.isClosed) {
+      _animeCompletedController.add(event);
+    }
+  }
 
   /// The registry. Everything below partitions this list by capability rather
   /// than naming services, so adding one means adding it here and nowhere else.

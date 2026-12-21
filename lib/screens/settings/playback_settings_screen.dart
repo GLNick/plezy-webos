@@ -321,6 +321,12 @@ class PlaybackSettingsScreen extends StatelessWidget {
         title: t.settings.autoPlayNextEpisode,
         subtitle: t.settings.autoPlayNextEpisodeDescription,
       ),
+      const SettingSwitchTile(
+        pref: SettingsService.promptRateCompletedAnime,
+        icon: Symbols.star_rounded,
+        title: 'Prompt to rate completed anime',
+        subtitle: 'Open the rating sheet after closing the player when a newly finished anime season completes',
+      ),
       SettingSwitchTile(
         pref: SettingsService.shuffleStartsFromBeginning,
         icon: Symbols.shuffle_rounded,

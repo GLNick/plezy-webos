@@ -4,11 +4,30 @@ import '../../models/trackers/tracker_context.dart';
 import '../../utils/app_logger.dart';
 import 'future_coalescer.dart';
 import 'tracker.dart';
+import 'tracker_constants.dart';
 import 'tracker_id_resolver.dart';
+
+/// Emitted when an anime list tracker marks a previously-uncompleted entry
+/// (season, cour, or movie) as completed.
+class AnimeCompletedEvent {
+  final String ratingKey;
+  final TrackerService service;
+  final int animeId;
+
+  const AnimeCompletedEvent({
+    required this.ratingKey,
+    required this.service,
+    required this.animeId,
+  });
+}
 
 mixin AnimeListTrackerBase<TClient extends DisposableTrackerClient> on TrackerBase, ClientBackedTracker<TClient>
     implements TrackerRatingSource, SeriesProgressTracker {
   final KeyedFutureCache<int, AnimeListSnapshot?> _listSnapshotLoads = KeyedFutureCache();
+
+  /// Optional callback invoked when [markWatched] completes a previously
+  /// unfinished anime entry (rewatches are excluded).
+  void Function(AnimeCompletedEvent event)? onAnimeEntryCompleted;
 
   @override
   bool get needsFribb => true;
@@ -71,6 +90,7 @@ mixin AnimeListTrackerBase<TClient extends DisposableTrackerClient> on TrackerBa
     final total = ctx.isMovie || ctx.animeProgress == null ? null : snapshot?.episodeCount;
     final watched = total != null && progress > total ? total : progress;
     final completed = ctx.isMovie || (total != null && progress >= total);
+    final wasAlreadyCompleted = snapshot != null && (snapshot.completed || snapshot.rewatching);
 
     final rewatching = !completed && snapshot != null && (snapshot.rewatching || snapshot.completed);
     final rewatchCount = completed && (snapshot?.rewatching ?? false) ? snapshot!.rewatchCount + 1 : null;
@@ -83,6 +103,11 @@ mixin AnimeListTrackerBase<TClient extends DisposableTrackerClient> on TrackerBa
       rewatching: rewatching,
       rewatchCount: rewatchCount,
     );
+    if (completed && !wasAlreadyCompleted) {
+      onAnimeEntryCompleted?.call(
+        AnimeCompletedEvent(ratingKey: ctx.ratingKey, service: service, animeId: id),
+      );
+    }
     // The write changed the very fields the snapshot feeds back into the next
     // write (status, rewatching, rewatch count), so keeping it would replay
     // this decision on stale state — e.g. bumping the rewatch count again. A
