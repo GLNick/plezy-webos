@@ -69,6 +69,9 @@ class DevicePerformance {
 
   static Future<int?> _readLinuxAvailMemBytes() async {
     if (debugMemAvailableBytesOverride != null) return debugMemAvailableBytesOverride;
+    // When a test overrides MemTotal synthetically (e.g. inside testWidgets'
+    // fake-async zone), avoid performing real async /proc/meminfo I/O.
+    if (debugMemTotalBytesOverride != null) return null;
     try {
       final content = await File('/proc/meminfo').readAsString();
       return parseMemAvailableBytes(content);
