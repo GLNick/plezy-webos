@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Fetches, SHA256-verifies, and builds the bundled webOS 6.0 (LG C1 / kernel 4.4 /
-# glibc 2.28 / Wayland < 1.20) compatibility runtime into an out-of-tree cache:
+# Fetches, SHA256-verifies, and builds the bundled webOS 6-22 (baseline: LG C1 /
+# kernel 4.4 / glibc 2.28 / Wayland < 1.20) runtime into an out-of-tree cache:
 #   - Debian 13 (trixie) armel glibc 2.41 (32-bit softfp EABI, min kernel 3.2)
+#   - Debian 13 (trixie) armel libsqlite3.so.0 (SQLite 3.46 with sqlite3_stmt_isexplain)
 #   - LG NDK GCC 13 C++ runtime (libstdc++.so.6, libgcc_s.so.1, libatomic.so.1)
 #   - 3 glibc-2.12-baseline shims compiled via openlgtv/buildroot-nc4:
 #       * libwl-marshal-flags-shim.so  (Wayland 1.11 marshal_flags + Back + multi-seat)
@@ -9,7 +10,7 @@
 #       * libSDL2-2.0.so.0             (NDL_MediaInitWithWindowId + SDL exported window)
 #
 # Usage:
-#   ./scripts/webos/setup_webos6_runtime.sh [--force]
+#   ./scripts/webos/setup_webos6_22_runtime.sh [--force]
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -19,7 +20,7 @@ if [ -f "$REPO_ROOT/scripts/webos/env.sh" ]; then
 fi
 
 WEBOS_SDK_DIR="${WEBOS_SDK_DIR:-/usr/local/starfish-sdk-x86_64}"
-CACHE_DIR="${WEBOS6_RUNTIME_CACHE_DIR:-$HOME/.cache/plezy-webos6-runtime}"
+CACHE_DIR="${WEBOS6_22_RUNTIME_CACHE_DIR:-$HOME/.cache/plezy-webos6-22-runtime}"
 FORCE_REBUILD=0
 
 while [ $# -gt 0 ]; do
@@ -27,7 +28,7 @@ while [ $# -gt 0 ]; do
     --force) FORCE_REBUILD=1; shift ;;
     -h|--help)
       echo "Usage: $0 [--force]"
-      echo "Cache dir: \$WEBOS6_RUNTIME_CACHE_DIR (default: \$HOME/.cache/plezy-webos6-runtime)"
+      echo "Cache dir: \$WEBOS6_22_RUNTIME_CACHE_DIR (default: \$HOME/.cache/plezy-webos6-22-runtime)"
       exit 0
       ;;
     *)
@@ -69,7 +70,17 @@ RUNTIME_DIR="$CACHE_DIR/runtime"
 
 mkdir -p "$DL_DIR" "$BR_DIR" "$DEB_ROOT" "$SRC_DIR" "$RUNTIME_DIR"
 
-echo "=== [webos6-runtime] Cache directory: $CACHE_DIR ==="
+# Seed downloaded tarballs/debs from the earlier local cache dir if present.
+OLD_CACHE_DIR="$HOME/.cache/plezy-webos6-runtime"
+if [ "$CACHE_DIR" != "$OLD_CACHE_DIR" ] && [ -d "$OLD_CACHE_DIR/downloads" ]; then
+  for f in "$OLD_CACHE_DIR/downloads/"*; do
+    [ -f "$f" ] || continue
+    base="$(basename "$f")"
+    [ -f "$DL_DIR/$base" ] || cp -f "$f" "$DL_DIR/$base"
+  done
+fi
+
+echo "=== [webos6-22-runtime] Cache directory: $CACHE_DIR ==="
 
 # 1. openlgtv/buildroot-nc4 toolchain (glibc 2.12 baseline for shims)
 BR_SDK="$BR_DIR/arm-webos-linux-gnueabi_sdk-buildroot"
@@ -272,5 +283,5 @@ for lib in "${ALL_LIBS[@]}"; do
   fi
 done
 
-echo "=== [webos6-runtime] Ready: ${#ALL_LIBS[@]} verified libraries in $RUNTIME_DIR ==="
+echo "=== [webos6-22-runtime] Ready: ${#ALL_LIBS[@]} verified libraries in $RUNTIME_DIR ==="
 ls -lh "$RUNTIME_DIR"

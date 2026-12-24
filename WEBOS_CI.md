@@ -1,20 +1,23 @@
 # webOS CI Workflow and Build Scripts
 
-How `.github/workflows/webos.yml` and the scripts in `scripts/webos/ci/` build the two webOS IPKs
-and publish them for the webOS Homebrew Channel. See `BUILD_WEBOS.md` for the manual build and
-`WEBOS_COMPAT_PATCHING.md` for what the webOS 6-24 package changes.
+How `.github/workflows/webos.yml` and the scripts in `scripts/webos/ci/` build all three webOS IPKs
+(`webos25-26`, `webos23-24`, and `webos6-22`) and publish them for the webOS Homebrew Channel.
+See `BUILD_WEBOS.md` for the manual build and `WEBOS_COMPAT_PATCHING.md` for what the `webos23-24`
+and `webos6-22` packages change.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `.github/workflows/webos.yml` | Workflow: checkout, cache, run the scripts, upload artifacts, publish tagged releases |
+| `.github/workflows/webos.yml` | Workflow: checkout, caches, run the scripts, upload 3 IPKs + checksums, publish tagged releases |
 | `scripts/webos/ci/setup-toolchain.sh` | Installs the toolchain on Ubuntu x86_64; safe to re-run |
-| `scripts/webos/ci/build.sh` | Builds both IPKs into `dist/` |
+| `scripts/webos/setup_webos6_22_runtime.sh` | Downloads & builds the cached webOS 6-22 bundled runtime (`glibc 2.41`, `libsqlite3`, 3 shims) |
+| `scripts/webos/ci/build.sh` | Builds all 3 IPKs (`webos25-26`, `webos23-24`, `webos6-22`) into `dist/` |
 | `scripts/webos/ci/make_homebrew_repo.py` | Writes a Homebrew Channel manifest and repository file per IPK |
-| `scripts/webos/ci/publish.sh` | Generates those files and creates the GitHub release |
+| `scripts/webos/ci/publish.sh` | Generates manifests, `SHA256SUMS.txt`, and creates the GitHub release |
 | `scripts/webos/env.sh` | Environment for `flutter-webos` and the NDK (sourced by `build.sh`) |
-| `scripts/webos/build_32bit_ipk.sh` | Produces the webOS 6-24 IPK from the unpatched one |
+| `scripts/webos/build_32bit_ipk.sh` | Produces the `webos25-26` and `webos23-24` IPKs |
+| `scripts/webos/build_webos6_22_ipk.sh` | Produces and verifies the `webos6-22` IPK |
 
 The workflow only calls scripts, so the same steps run on any Ubuntu x86_64 machine.
 
@@ -30,12 +33,12 @@ Triggers:
 Steps, on `ubuntu-24.04`:
 
 1. Checkout.
-2. Restore the toolchain cache (see "Cache").
+2. Restore the toolchain, `webos6-22` runtime, and `libass` caches (see "Cache").
 3. `scripts/webos/ci/setup-toolchain.sh`
-4. `scripts/webos/ci/build.sh`
-5. Upload `plezy-webos25-26` and `plezy-webos6-24` as separate artifacts. GitHub still serves each
-   as a zip containing the one IPK.
-6. Tag builds only: `scripts/webos/ci/publish.sh "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"` with
+4. `scripts/webos/setup_webos6_22_runtime.sh`
+5. `scripts/webos/ci/build.sh` + generate `dist/SHA256SUMS.txt`
+6. Upload `plezy-webos25-26`, `plezy-webos23-24`, `plezy-webos6-22`, and `plezy-webos-checksums` as separate artifacts.
+7. Tag builds only: `scripts/webos/ci/publish.sh "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"` with
    `GH_TOKEN` set to the workflow token. The workflow has `contents: write` for this.
 
 The job sets `WEBOS_SDK_DIR=/home/runner/starfish-sdk-x86_64`, so the NDK installs where
@@ -80,7 +83,8 @@ into `$WORK_DIR/flutter-webos`.
 4. `flutter-webos pub get`.
 5. `flutter-webos build webos --release --dart-define=WEBOS_LIBASS=true`, producing
    `build/webos/arm/release/ipk/com.edde746.plezy_<base_ver>_arm.ipk`.
-6. `scripts/webos/build_32bit_ipk.sh --version "$WEBOS_PKG_VERSION"`, which stamps `WEBOS_PKG_VERSION` into staged `appinfo.json`, `packageinfo.json`, and `control` and writes `dist/com.edde746.plezy_<pkg_ver>_arm_webos25-26.ipk` and `dist/com.edde746.plezy_<pkg_ver>_arm_webos6-24.ipk` (both bundling `libplezy_ass.so`).
+6. `scripts/webos/build_32bit_ipk.sh --version "$WEBOS_PKG_VERSION"`, which stamps `WEBOS_PKG_VERSION` into staged `appinfo.json`, `packageinfo.json`, and `control` and writes `dist/com.edde746.plezy_<pkg_ver>_arm_webos25-26.ipk` and `dist/com.edde746.plezy_<pkg_ver>_arm_webos23-24.ipk` (both bundling `libplezy_ass.so`).
+7. `scripts/webos/build_webos6_22_ipk.sh --version "$WEBOS_PKG_VERSION"`, which packages and verifies `dist/com.edde746.plezy_<pkg_ver>_arm_webos6-22.ipk` (with bundled `glibc 2.41`, `libsqlite3`, 3 shims, and `libplezy_ass.so`).
 
 ## Cache
 
@@ -110,15 +114,17 @@ git push <remote> v2.26.0-webos.2
 
 | Asset | Contents |
 | --- | --- |
-| `com.edde746.plezy_<ver>_arm_webos25-26.ipk` | Unpatched package (webOS 26) |
-| `com.edde746.plezy_<ver>_arm_webos6-24.ipk` | Patched package (webOS 24, likely webOS 25) |
-| `plezy-<variant>.manifest.json` | Homebrew Channel manifest per package |
-| `plezy-<variant>.repo.json` | Homebrew Channel repository per package |
+| `com.edde746.plezy_<ver>_arm_webos25-26.ipk` | Factory webOS 25 & 26 package (`glibc 2.38`, `wl_webos_shell` v2) |
+| `com.edde746.plezy_<ver>_arm_webos23-24.ipk` | webOS 23 & 24 / 2022–2024 Re:New package (`glibc 2.35`, `wl_webos_shell` v1) |
+| `com.edde746.plezy_<ver>_arm_webos6-22.ipk` | webOS 6–22 bundled-runtime package (`glibc 2.41` + `libsqlite3` + Wayland/EGL/SDL2 shims) |
+| `plezy-<variant>.manifest.json` | Homebrew Channel manifest per package (`webos25-26`, `webos23-24`, `webos6-22`) |
+| `plezy-<variant>.repo.json` | Homebrew Channel repository per package (`webos25-26`, `webos23-24`, `webos6-22`) |
+| `SHA256SUMS.txt` | SHA-256 checksums for all three IPK packages |
 
 The release notes list the repository and manifest URL for each package, in the form:
 
 ```
-https://github.com/<owner>/<repo>/releases/latest/download/plezy-webos6-24.repo.json
+https://github.com/<owner>/<repo>/releases/latest/download/plezy-webos23-24.repo.json
 ```
 
 Users add the repository URL for their TV in the Homebrew Channel or Glasshouse.

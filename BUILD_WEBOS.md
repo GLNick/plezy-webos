@@ -10,19 +10,21 @@ All webOS plugins (`./webos_plugins/`) and patched third-party dependencies (`./
 
 > **Important Note on LG webOS Architecture ("64-bit" vs "32-bit"):**
 > Almost all modern LG TVs run a 64-bit ARM Linux kernel (`aarch64`), **but LG ships a 32-bit (`armv7l` / `lib32`) userland for native apps across all models.**
-> Both `.ipk` files are therefore 32-bit ARMv7 binaries. The difference between the two packages is **not** the CPU architecture, but the **system library baseline (`glibc`, `libstdc++`, `wl_webos_shell`, and `libNDL_media`)** shipped with each webOS generation:
+> All three `.ipk` files are therefore 32-bit ARMv7 binaries with native `libass 0.17.4` enabled. The difference between them is the **system runtime baseline (`glibc`, `libstdc++`, `wl_webos_shell`, `libsqlite3`, and `libNDL_media`)** shipped with each webOS generation:
 
-| webOS Version | Marketing Year | Example TV Models | Required Package | Why? |
+| Target | TV Models & webOS Version | Required Package | Homebrew Channel Repository URL | Runtime Baseline |
 | :--- | :--- | :--- | :--- | :--- |
-| **webOS 25 / webOS 26+** | 2025 / 2026 (or updated 2023/2024 TVs) | LG OLED C5, G5, QNED81 (updated to webOS 25+) | **`com.edde746.plezy_<ver>_arm_webos25-26.ipk`** | Ships natively with `glibc >= 2.38`, `GLIBCXX_3.4.32`, `wl_webos_shell` v2, and `NDL_MediaInitWithWindowId`. |
-| **webOS 24** | 2024 | LG OLED G4, C4, B4, QNED85T | **`com.edde746.plezy_<ver>_arm_webos6-24.ipk`** | Uses `glibc < 2.38`, `wl_webos_shell` v1, and legacy `NDL_MediaInit`. Requires `libwebos_compat32.so` shims. |
-| **webOS 22 / webOS 23** | 2022 / 2023 | LG QNED816RE, OLED C2, C3, G2, G3 | **`com.edde746.plezy_<ver>_arm_webos6-24.ipk`** | Uses `glibc < 2.38`, `/lib/ld-linux.so.3`, `wl_webos_shell` v1, and legacy `NDL_MediaInit`. |
-| **webOS 6.x** | 2021 | LG OLED C1, G1 | **`com.edde746.plezy_<ver>_arm_webos6-24.ipk`** | Requires ELF ABI kernel tag `3.2.0`, `glibc 2.4` symbol forwarding, and Wayland v1 clamping. |
+| **`webos25-26`** | **2025+ LG TVs** shipped with webOS 25 or 26 from the factory (e.g. C5 / G5 / B5) | **`com.edde746.plezy_<ver>_arm_webos25-26.ipk`** | `https://github.com/GLNick/plezy-webos/releases/latest/download/plezy-webos25-26.repo.json` | Native `glibc 2.38`, `GLIBCXX_3.4.32`, `wl_webos_shell` v2, `NDL_MediaInitWithWindowId`. |
+| **`webos23-24`** | **webOS 23 & 24 TVs**, **and** 2022–2024 TVs upgraded to webOS 24 or 25 via **LG Re:New** (e.g. C2/C3/C4, G2/G3/G4) | **`com.edde746.plezy_<ver>_arm_webos23-24.ipk`** | `https://github.com/GLNick/plezy-webos/releases/latest/download/plezy-webos23-24.repo.json` | Native `glibc 2.35`, `wl_webos_shell` v1, and `libwebos_compat32.so` NDL/C23 shims. |
+| **`webos6-22`** | **webOS 6–22 TVs** (e.g. 2021 LG C1 / G1 / B1 and un-updated 2022 models); also works as a fallback if an un-updated webOS 23 TV fails to launch `webos23-24` | **`com.edde746.plezy_<ver>_arm_webos6-22.ipk`** | `https://github.com/GLNick/plezy-webos/releases/latest/download/plezy-webos6-22.repo.json` | Bundled Debian 13 `armel` `glibc 2.41` + `libsqlite3` + NDK C++ runtime + Wayland/EGL/SDL2 shims (kernel 4.4+). |
 
-**Rule of Thumb:**
-- If your TV runs **webOS 25 or webOS 26**, install **`com.edde746.plezy_<ver>_arm_webos25-26.ipk`**.
-- If your TV runs **webOS 24 or older** (including 2024 models like the **LG G4 / C4** on webOS 24), or if the `webos25-26` package fails to launch, install **`com.edde746.plezy_<ver>_arm_webos6-24.ipk`**.
-- Both packages are packed using **POSIX `ustar` format** (`--format=ustar`) and work with **webOS Dev Manager**, **ares-install**, and **Glasshouse**.
+**Simple Decision Rule:**
+- **2025+ TV bought with webOS 25 or 26?** → Install **`webos25-26`**.
+- **webOS 23 or 24 TV, or a 2022–2024 TV updated to webOS 24/25 via LG Re:New?** → Install **`webos23-24`**.
+- **2021 TV (webOS 6, e.g. C1/G1/B1), un-updated 2022 TV (webOS 22), or `webos23-24` closes immediately on launch?** → Install **`webos6-22`**.
+- All three packages use `ares-package`-compatible outer `ar` headers and POSIX `ustar` tarballs and work with **webOS Dev Manager**, **ares-install**, **Homebrew Channel**, and **Glasshouse**.
+
+> **Migration Notice (`2.26.11`+):** Existing Homebrew Channel users subscribed to `plezy-webos6-24.repo.json` should replace that repository URL once with **`plezy-webos23-24.repo.json`** (for webOS 23/24 and Re:New TVs) or **`plezy-webos6-22.repo.json`** (for webOS 6–22 TVs). Login and settings remain intact because all builds share App ID `com.edde746.plezy`.
 
 ---
 
@@ -57,6 +59,8 @@ The release packages were built with the following exact toolchain versions:
     └── scripts/webos/
         ├── env.sh
         ├── build_32bit_ipk.sh
+        ├── build_webos6_22_ipk.sh
+        ├── setup_webos6_22_runtime.sh
         └── vendor_diffs.patch
 ```
 
@@ -106,10 +110,23 @@ source scripts/webos/env.sh
 flutter-webos pub get
 flutter-webos build webos --release --dart-define=WEBOS_LIBASS=true
 
-# 3. Package both the modern (webos25-26) and compatibility (webos6-24, POSIX ustar) IPKs into ./dist/
+# 3. Package webos25-26 and webos23-24 IPKs into ./dist/
 ./scripts/webos/build_32bit_ipk.sh
+
+# 4. Package the webos6-22 IPK (downloads/caches Debian 13 armel glibc 2.41 + shims on first run)
+./scripts/webos/build_webos6_22_ipk.sh
 ```
 
-Both `.ipk` files will be output to `./dist/` (or a custom directory if you pass `OUT_DIR=/path/to/out ./scripts/webos/build_32bit_ipk.sh`):
-- `dist/com.edde746.plezy_2.26.0_arm_webos25-26.ipk`
-- `dist/com.edde746.plezy_2.26.0_arm_webos6-24.ipk`
+All three `.ipk` files will be output to `./dist/` (pass `--version 2.26.11` to stamp a specific 3-part SemVer, or `OUT_DIR=/path/to/out`):
+- `dist/com.edde746.plezy_<ver>_arm_webos25-26.ipk`
+- `dist/com.edde746.plezy_<ver>_arm_webos23-24.ipk`
+- `dist/com.edde746.plezy_<ver>_arm_webos6-22.ipk`
+
+---
+
+## 5. Third-Party & LGPL Notice (`webos6-22`)
+
+The `webos6-22` IPK bundles runtime shared libraries inside `lib/compat/` so LG's Flutter engine runs cleanly on webOS 6–22 firmware (kernel 4.4+, `glibc 2.28–2.31`):
+- **Debian 13 (`trixie`) `armel` `libc6` (`glibc 2.41`, LGPL-2.1+)** and **`libsqlite3-0` (Public Domain)** — corresponding source packages are available from `https://deb.debian.org/debian`.
+- **LG Starfish NDK GCC 13 C++ runtime** (`libstdc++.so.6`, `libgcc_s.so.1`, `libatomic.so.1`, GPL-3.0 with GCC Runtime Library Exception).
+- **Wayland / EGL / NDL-SDL2 shims** compiled from pinned sources of [`Webos-Flutter-Legacy-TV/flutter-webos`](https://github.com/Webos-Flutter-Legacy-TV/flutter-webos) (`efb3780e34`).

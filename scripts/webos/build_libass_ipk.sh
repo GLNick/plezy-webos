@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Convenience wrapper that compiles Plezy webOS with native libass enabled
-# (--dart-define=WEBOS_LIBASS=true) and delegates all IPK staging, compat
-# patching, and packaging to scripts/webos/build_32bit_ipk.sh.
+# (--dart-define=WEBOS_LIBASS=true) and packages the requested 32-bit ARM webOS
+# IPK targets via scripts/webos/build_32bit_ipk.sh and build_webos6_22_ipk.sh.
 #
 # Usage:
-#   ./scripts/webos/build_libass_ipk.sh [--target all|webos25-26|webos6-24] [--version <x.y.z>] [--side-by-side] [--skip-flutter-build]
+#   ./scripts/webos/build_libass_ipk.sh [--target all|webos25-26|webos23-24|webos6-22] [--version <x.y.z>] [--side-by-side] [--skip-flutter-build]
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --target)
       if [ $# -lt 2 ]; then
-        echo "ERROR: --target requires an argument (all, webos25-26, or webos6-24)" >&2
+        echo "ERROR: --target requires an argument (all, webos25-26, webos23-24, or webos6-22)" >&2
         exit 2
       fi
       TARGET_MODE="$2"
@@ -57,12 +57,12 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      echo "Usage: $0 [--target all|webos25-26|webos6-24] [--version <x.y.z>] [--side-by-side] [--skip-flutter-build]"
+      echo "Usage: $0 [--target all|webos25-26|webos23-24|webos6-22] [--version <x.y.z>] [--side-by-side] [--skip-flutter-build]"
       exit 0
       ;;
     *)
       echo "ERROR: Unknown option: $1" >&2
-      echo "Usage: $0 [--target all|webos25-26|webos6-24] [--version <x.y.z>] [--side-by-side] [--skip-flutter-build]" >&2
+      echo "Usage: $0 [--target all|webos25-26|webos23-24|webos6-22] [--version <x.y.z>] [--side-by-side] [--skip-flutter-build]" >&2
       exit 2
       ;;
   esac
@@ -86,12 +86,27 @@ if [ "$SKIP_FLUTTER_BUILD" -eq 0 ]; then
   trap - EXIT
 fi
 
-FORWARD_ARGS=(--target "$TARGET_MODE")
+COMMON_ARGS=()
 if [ -n "$PKG_VERSION_ARG" ]; then
-  FORWARD_ARGS+=(--version "$PKG_VERSION_ARG")
+  COMMON_ARGS+=(--version "$PKG_VERSION_ARG")
 fi
 if [ "$SIDE_BY_SIDE" -eq 1 ]; then
-  FORWARD_ARGS+=(--side-by-side)
+  COMMON_ARGS+=(--side-by-side)
 fi
 
-exec "$REPO_ROOT/scripts/webos/build_32bit_ipk.sh" "${FORWARD_ARGS[@]}"
+case "$TARGET_MODE" in
+  all)
+    "$REPO_ROOT/scripts/webos/build_32bit_ipk.sh" --target all "${COMMON_ARGS[@]}"
+    "$REPO_ROOT/scripts/webos/build_webos6_22_ipk.sh" "${COMMON_ARGS[@]}"
+    ;;
+  webos25-26|webos23-24)
+    exec "$REPO_ROOT/scripts/webos/build_32bit_ipk.sh" --target "$TARGET_MODE" "${COMMON_ARGS[@]}"
+    ;;
+  webos6-22)
+    exec "$REPO_ROOT/scripts/webos/build_webos6_22_ipk.sh" "${COMMON_ARGS[@]}"
+    ;;
+  *)
+    echo "ERROR: Invalid --target '$TARGET_MODE' (expected all, webos25-26, webos23-24, or webos6-22)" >&2
+    exit 2
+    ;;
+esac

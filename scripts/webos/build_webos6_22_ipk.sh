@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 # Repackages an unpatched Plezy webOS IPK (e.g. build/webos/.../*.ipk or
 # dist/*_arm_webos25-26.ipk) into a self-contained 32-bit ARM IPK for LG
-# webOS 6.0 (baseline: LG OLED55C17LB, kernel 4.4, glibc 2.28, Wayland < 1.20)
-# and older pre-glibc-2.35 TVs:
-#   dist/com.edde746.plezy_<ver>_arm_webos6.ipk
+# webOS 6-22 (baseline: LG OLED55C17LB, kernel 4.4, glibc 2.28, Wayland < 1.20;
+# also works as a fallback on un-updated webOS 23 TVs):
+#   dist/com.edde746.plezy_<ver>_arm_webos6-22.ipk
 #
-# Default: PLEZY_WEBOS6_INCLUDE_LIBASS=1 (Phase 2: bundles libplezy_ass.so with
+# Default: PLEZY_WEBOS6_22_INCLUDE_LIBASS=1 (bundles libplezy_ass.so with
 # DT_RPATH=$ORIGIN/compat:$ORIGIN so it resolves cleanly against bundled glibc 2.41).
-# Set PLEZY_WEBOS6_INCLUDE_LIBASS=0 to omit libplezy_ass.so and use Dart ASS fallback.
+# Set PLEZY_WEBOS6_22_INCLUDE_LIBASS=0 to omit libplezy_ass.so and use Dart ASS fallback.
 #
 # Usage:
-#   ./scripts/webos/build_webos6_ipk.sh [--orig-ipk <path>] [--version <x.y.z>] [--side-by-side]
+#   ./scripts/webos/build_webos6_22_ipk.sh [--orig-ipk <path>] [--version <x.y.z>] [--side-by-side]
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/dist}"
-CACHE_DIR="${WEBOS6_RUNTIME_CACHE_DIR:-$HOME/.cache/plezy-webos6-runtime}"
+CACHE_DIR="${WEBOS6_22_RUNTIME_CACHE_DIR:-$HOME/.cache/plezy-webos6-22-runtime}"
 RUNTIME_DIR="$CACHE_DIR/runtime"
 
 if [ -f "$REPO_ROOT/scripts/webos/env.sh" ]; then
@@ -26,7 +26,7 @@ fi
 ORIG_IPK_ARG="${ORIG_IPK:-}"
 PKG_VERSION_ARG="${WEBOS_PKG_VERSION:-}"
 SIDE_BY_SIDE=0
-INCLUDE_LIBASS="${PLEZY_WEBOS6_INCLUDE_LIBASS:-1}"
+INCLUDE_LIBASS="${PLEZY_WEBOS6_22_INCLUDE_LIBASS:-${PLEZY_WEBOS6_INCLUDE_LIBASS:-1}}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -54,7 +54,7 @@ while [ $# -gt 0 ]; do
       ;;
     -h|--help)
       echo "Usage: $0 [--orig-ipk <path>] [--version <x.y.z>] [--side-by-side]"
-      echo "Env: PLEZY_WEBOS6_INCLUDE_LIBASS=0|1 (default: 1)"
+      echo "Env: PLEZY_WEBOS6_22_INCLUDE_LIBASS=0|1 (default: 1)"
       exit 0
       ;;
     *)
@@ -73,7 +73,7 @@ done
 
 BASE_APP_VER="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$REPO_ROOT/webos/meta/appinfo.json")"
 APP_VER="$(python3 "$REPO_ROOT/scripts/webos/ci/webos_version.py" --version "$PKG_VERSION_ARG" --ref-name "${GITHUB_REF_NAME:-}" --appinfo "$REPO_ROOT/webos/meta/appinfo.json")"
-echo "=== [webos6] Target version: $APP_VER (base appinfo: $BASE_APP_VER, include_libass=$INCLUDE_LIBASS) ==="
+echo "=== [webos6-22] Target version: $APP_VER (base appinfo: $BASE_APP_VER, include_libass=$INCLUDE_LIBASS) ==="
 
 # Ensure bundled glibc 2.41 + NDK C++ + 3 shims exist in cache
 REQUIRED_COMPAT_LIBS=(
@@ -105,15 +105,15 @@ for lib in "${REQUIRED_COMPAT_LIBS[@]}"; do
   fi
 done
 if [ "$NEED_SETUP" -eq 1 ]; then
-  echo "=== [webos6] Runtime cache incomplete; running setup_webos6_runtime.sh ==="
-  "$REPO_ROOT/scripts/webos/setup_webos6_runtime.sh"
+  echo "=== [webos6-22] Runtime cache incomplete; running setup_webos6_22_runtime.sh ==="
+  "$REPO_ROOT/scripts/webos/setup_webos6_22_runtime.sh"
 fi
 
 # Locate base unpatched IPK
 ORIG_IPK="$ORIG_IPK_ARG"
 if [ -z "$ORIG_IPK" ] || [ ! -f "$ORIG_IPK" ]; then
   ORIG_IPK="$(find "$REPO_ROOT/build" -path "$REPO_ROOT/build/webos_libass" -prune -o -name "*.ipk" -print 2>/dev/null \
-    | grep -v -E "(-32bit|_webos6-24|_webos25-26|_webos6|_libass)\.ipk" | head -n 1 || true)"
+    | grep -v -E "(-32bit|_webos23-24|_webos25-26|_webos6-22|_webos6-24|_webos6|_libass)\.ipk" | head -n 1 || true)"
 fi
 if [ -z "$ORIG_IPK" ] || [ ! -f "$ORIG_IPK" ]; then
   ORIG_IPK="$OUT_DIR/com.edde746.plezy_${APP_VER}_arm_webos25-26.ipk"
@@ -128,8 +128,8 @@ fi
 ORIG_IPK="$(readlink -f "$ORIG_IPK")"
 
 if [ "$SIDE_BY_SIDE" -eq 1 ]; then
-  TARGET_APP_ID="com.edde746.plezy.webos6"
-  PKG_PREFIX="com.edde746.plezy.webos6"
+  TARGET_APP_ID="com.edde746.plezy.webos622"
+  PKG_PREFIX="com.edde746.plezy.webos622"
   PKG_SUFFIX="_sxs"
 else
   TARGET_APP_ID="com.edde746.plezy"
@@ -143,7 +143,7 @@ trap 'rm -rf "$STAGE_DIR"' EXIT
 
 mkdir -p "$STAGE_DIR/ipk_extract" "$STAGE_DIR/data_extract" "$STAGE_DIR/ctrl_extract"
 
-echo "=== [webos6] Extracting base IPK: $(basename "$ORIG_IPK") ==="
+echo "=== [webos6-22] Extracting base IPK: $(basename "$ORIG_IPK") ==="
 (cd "$STAGE_DIR/ipk_extract" && ar x "$ORIG_IPK")
 (cd "$STAGE_DIR/data_extract" && tar -xzf "$STAGE_DIR/ipk_extract/data.tar.gz")
 (cd "$STAGE_DIR/ctrl_extract" && tar -xzf "$STAGE_DIR/ipk_extract/control.tar.gz")
@@ -188,7 +188,7 @@ info = json.loads(appinfo_path.read_text(encoding="utf-8"))
 info["id"] = target_id
 info["version"] = pkg_ver
 if side_by_side:
-    info["title"] = "Plezy (webOS 6)"
+    info["title"] = "Plezy (webOS 6-22)"
 appinfo_path.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
 
 pkg_info = json.loads(packageinfo_path.read_text(encoding="utf-8"))
@@ -225,7 +225,7 @@ rm -f "$APP_DIR/lib/libwebos_compat32.so"
 if [ "$INCLUDE_LIBASS" = "1" ]; then
   LIBASS_SO="$REPO_ROOT/build/webos_libass/libplezy_ass.so"
   if [ ! -f "$LIBASS_SO" ] || [ "$REPO_ROOT/native/webos_libass/plezy_ass_bridge.c" -nt "$LIBASS_SO" ]; then
-    echo "=== [webos6] Building libplezy_ass.so (PLEZY_WEBOS6_INCLUDE_LIBASS=1) ==="
+    echo "=== [webos6-22] Building libplezy_ass.so (PLEZY_WEBOS6_22_INCLUDE_LIBASS=1) ==="
     "$REPO_ROOT/scripts/webos/build_libass_so.sh"
   fi
   cp -f "$LIBASS_SO" "$APP_DIR/lib/libplezy_ass.so"
@@ -244,7 +244,7 @@ for lib in "${REQUIRED_COMPAT_LIBS[@]}"; do
 done
 
 # Neutralize firmware /etc/ld.so.preload (/lib/libSegFault.so linked against old glibc 2.28)
-echo "=== [webos6] Patching bundled ld-linux.so.3 (/etc/ld.so.preload -> /etc/ld.so.nopreld) ==="
+echo "=== [webos6-22] Patching bundled ld-linux.so.3 (/etc/ld.so.preload -> /etc/ld.so.nopreld) ==="
 python3 - "$COMPAT_DIR/ld-linux.so.3" << 'PYEOF'
 import sys
 p = sys.argv[1]
@@ -262,7 +262,7 @@ INSTALL_DIR="/media/developer/apps/usr/palm/applications/${TARGET_APP_ID}"
 EXE="$APP_DIR/plezy"
 chmod 0755 "$EXE"
 
-echo "=== [webos6] Patching plezy PT_INTERP, DT_RPATH & DT_NEEDED ==="
+echo "=== [webos6-22] Patching plezy PT_INTERP, DT_RPATH & DT_NEEDED ==="
 EXISTING_NEEDED="$(patchelf --print-needed "$EXE" 2>/dev/null || true)"
 EXE_PATCH_ARGS=(
   --set-interpreter "${INSTALL_DIR}/lib/compat/ld-linux.so.3"
@@ -285,7 +285,7 @@ done
 patchelf "${EXE_PATCH_ARGS[@]}" "$EXE"
 
 # Patch every bundled lib/*.so with DT_RPATH (never DT_RUNPATH)
-echo "=== [webos6] Patching lib/*.so DT_RPATH ==="
+echo "=== [webos6-22] Patching lib/*.so DT_RPATH ==="
 for sofile in "$APP_DIR/lib/"*.so; do
   [ -f "$sofile" ] && [ ! -L "$sofile" ] || continue
   chmod u+w "$sofile"
@@ -322,8 +322,8 @@ else:
 control_path.write_text(ctrl, encoding="utf-8")
 PYEOF
 
-OUT_IPK="$OUT_DIR/${PKG_PREFIX}_${APP_VER}_arm_webos6${PKG_SUFFIX}.ipk"
-echo "=== [webos6] Packing ares-compatible IPK: $(basename "$OUT_IPK") (Installed-Size=${INSTALLED_BYTES}) ==="
+OUT_IPK="$OUT_DIR/${PKG_PREFIX}_${APP_VER}_arm_webos6-22${PKG_SUFFIX}.ipk"
+echo "=== [webos6-22] Packing ares-compatible IPK: $(basename "$OUT_IPK") (Installed-Size=${INSTALLED_BYTES}) ==="
 (
   cd "$STAGE_DIR/data_extract"
   tar --format=ustar --numeric-owner --owner=0 --group=0 -czf "$STAGE_DIR/ipk_extract/data.tar.gz" ./usr
@@ -366,8 +366,8 @@ with open(out_path, "wb") as out:
             out.write(b"\n")
 PYEOF
 
-# Built-in end-to-end verification gate (ar headers + control.tar.gz + ELF + C1 DT_NEEDED)
-echo "=== [webos6] Running built-in IPK & ELF verification gate ==="
+# Built-in end-to-end verification gate (ar headers + control.tar.gz + ELF + webOS 6-22 DT_NEEDED)
+echo "=== [webos6-22] Running built-in IPK & ELF verification gate ==="
 python3 - "$OUT_IPK" "$TARGET_APP_ID" "$INCLUDE_LIBASS" << 'PYEOF'
 import io
 import os
@@ -438,9 +438,9 @@ if "compat-back-as-key" not in app_files:
 if "compat-dual-surface" in app_files:
     problems.append("unexpected compat-dual-surface marker file (should be single-surface)")
 if include_libass and "lib/libplezy_ass.so" not in app_files:
-    problems.append("PLEZY_WEBOS6_INCLUDE_LIBASS=1 but lib/libplezy_ass.so missing")
+    problems.append("PLEZY_WEBOS6_22_INCLUDE_LIBASS=1 but lib/libplezy_ass.so missing")
 if not include_libass and "lib/libplezy_ass.so" in app_files:
-    problems.append("PLEZY_WEBOS6_INCLUDE_LIBASS=0 but lib/libplezy_ass.so still bundled")
+    problems.append("PLEZY_WEBOS6_22_INCLUDE_LIBASS=0 but lib/libplezy_ass.so still bundled")
 
 sqlite_blob = app_files.get("lib/compat/libsqlite3.so.0", b"")
 if not sqlite_blob:
@@ -544,7 +544,7 @@ if problems:
         print(f"  - {item}", file=sys.stderr)
     sys.exit(1)
 
-print(f"VERIFY PASS: {os.path.basename(ipk_path)} ({len(raw):,} bytes, {len(bundled_names)} bundled .so, ar/ELF/webOS 6 checks clean)")
+print(f"VERIFY PASS: {os.path.basename(ipk_path)} ({len(raw):,} bytes, {len(bundled_names)} bundled .so, ar/ELF/webOS 6-22 checks clean)")
 PYEOF
 
 ls -lh "$OUT_IPK"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds the unified webOS 25-26 and webOS 6-24 IPKs (both with native libass
-# enabled) into dist/, using the toolchain installed by setup-toolchain.sh.
+# Builds all three unified 32-bit ARM webOS IPKs (webos25-26, webos23-24, and
+# webos6-22, all with native libass enabled) into dist/, using the toolchain
+# installed by setup-toolchain.sh and runtime cached by setup_webos6_22_runtime.sh.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -33,3 +34,4 @@ cleanup_flutter_main
 trap - EXIT
 
 ./scripts/webos/build_32bit_ipk.sh --version "$WEBOS_PKG_VERSION"
+./scripts/webos/build_webos6_22_ipk.sh --version "$WEBOS_PKG_VERSION"
