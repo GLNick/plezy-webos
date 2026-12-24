@@ -30,6 +30,20 @@ A modern client for Plex, Jellyfin, and Emby on desktop, mobile, and TV. Built w
 | Linux x64 | [.deb](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-x64.deb) · [.rpm](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-x64.rpm) · [.pkg.tar.zst](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-x64.pkg.tar.zst) · [.flatpak](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-x64.flatpak) · [.AppImage](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-x64.AppImage) · [portable tar.gz](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-x64.tar.gz) |
 | Linux arm64 | [.deb](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-arm64.deb) · [.rpm](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-arm64.rpm) · [.pkg.tar.zst](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-arm64.pkg.tar.zst) · [.flatpak](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-arm64.flatpak) · [.AppImage](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-arm64.AppImage) · [portable tar.gz](https://github.com/edde746/plezy/releases/latest/download/plezy-linux-arm64.tar.gz) |
 
+### LG webOS TV (32-bit ARM)
+
+All three webOS packages include native `libass 0.17.4` ASS/SSA subtitle rendering, HDR, and Dolby Atmos via LG's native NDL pipeline, and share App ID `com.edde746.plezy` (enable **only one** Homebrew Channel repository per TV):
+
+| Target | Which LG TVs? | Homebrew Channel Repository URL |
+| :--- | :--- | :--- |
+| **`webos25-26`** | **2025+ LG TVs** shipped with webOS 25 or 26 from the factory (e.g. C5 / G5 / B5) | `https://github.com/GLNick/plezy-webos/releases/latest/download/plezy-webos25-26.repo.json` |
+| **`webos23-24`** | **webOS 23 & 24 TVs**, **and** 2022–2024 TVs upgraded to webOS 24 or 25 via **LG Re:New** (e.g. C2/C3/C4, G2/G3/G4) | `https://github.com/GLNick/plezy-webos/releases/latest/download/plezy-webos23-24.repo.json` |
+| **`webos6-22`** | **webOS 6–22 TVs** (e.g. 2021 LG C1 / G1 / B1 and un-updated 2022 models); also works as a fallback if an un-updated webOS 23 TV fails to launch `webos23-24` | `https://github.com/GLNick/plezy-webos/releases/latest/download/plezy-webos6-22.repo.json` |
+
+> **Migration Notice (`2.26.11`+):** Existing Homebrew Channel users subscribed to `plezy-webos6-24.repo.json` should update their repository URL once to **`plezy-webos23-24.repo.json`** (or **`plezy-webos6-22.repo.json`** for webOS 6–22 TVs). Login and settings are preserved in place.
+
+See [BUILD_WEBOS.md](BUILD_WEBOS.md) for manual `.ipk` installation, build instructions, and third-party/LGPL runtime notices for `webos6-22`.
+
 <details>
 <summary>Install with a package manager</summary>
 

@@ -230,4 +230,54 @@ void main() {
       expect(persisted.join(), isNot(contains(token)));
     });
   });
+
+  group('404 artwork negative cache', () {
+    setUp(clearNotFoundArtworkUrls);
+    tearDown(clearNotFoundArtworkUrls);
+
+    test('redacts tokens and deduplicates repeated 404 records', () {
+      const urlA = 'https://plex.example/photo/:/transcode?width=480&height=270&url=%2Flibrary%2Fmetadata%2F1%2Fthumb%2F1%3FX-Plex-Token%3DtokA&X-Plex-Token=tokA';
+      const urlB = 'https://plex.example/photo/:/transcode?width=480&height=270&url=%2Flibrary%2Fmetadata%2F1%2Fthumb%2F1%3FX-Plex-Token%3DtokB&X-Plex-Token=tokB';
+
+      expect(isKnownNotFoundArtworkUrl(urlA), isFalse);
+      expect(rememberNotFoundArtworkUrl(urlA), isTrue);
+      expect(isKnownNotFoundArtworkUrl(urlA), isTrue);
+      // Matches across token rotation because the key is redacted.
+      expect(isKnownNotFoundArtworkUrl(urlB), isTrue);
+      expect(rememberNotFoundArtworkUrl(urlB), isFalse);
+      expect(debugNotFoundArtworkCacheSize, 1);
+    });
+
+    test('evicts oldest entries beyond kMaxNotFoundArtworkEntries', () {
+      for (var i = 0; i < kMaxNotFoundArtworkEntries + 10; i++) {
+        rememberNotFoundArtworkUrl('https://plex.example/thumb/$i');
+      }
+      expect(debugNotFoundArtworkCacheSize, kMaxNotFoundArtworkEntries);
+      expect(isKnownNotFoundArtworkUrl('https://plex.example/thumb/0'), isFalse);
+      expect(isKnownNotFoundArtworkUrl('https://plex.example/thumb/${kMaxNotFoundArtworkEntries + 9}'), isTrue);
+    });
+
+    test('PlexImageCacheManager short-circuits cached 404 URLs without hitting HTTP', () async {
+      final dir = await Directory.systemTemp.createTemp('artwork_404_test');
+      addTearDown(() => dir.delete(recursive: true));
+      var networkCalls = 0;
+      final manager = PlexImageCacheManager.forTesting(
+        httpClientFactory: () => MockClient((request) async {
+          networkCalls++;
+          return http.Response('Not Found', 404);
+        }),
+        cacheDirectoryProvider: () async => dir,
+      );
+      addTearDown(manager.dispose);
+
+      const missingUrl = 'https://plex.example/library/metadata/404/thumb/1?X-Plex-Token=secret';
+      rememberNotFoundArtworkUrl(missingUrl);
+
+      await expectLater(
+        manager.getFileStream(missingUrl).first,
+        throwsA(isA<Exception>()),
+      );
+      expect(networkCalls, 0);
+    });
+  });
 }

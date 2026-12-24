@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Writes a webOS Homebrew Channel manifest and repository index for each IPK in a directory.
 
-Both unified IPKs (webos25-26 and webos6-24) share one app id, and a Homebrew Channel
-repository lists an id once, so every IPK gets its own repository: <prefix>-<slug>.repo.json,
-where the slug is derived from the IPK name's suffix after "_arm_" with underscores normalized
-to hyphens (webos6-24, webos25-26).
+All three unified IPKs (webos25-26, webos23-24, and webos6-22) share one app id,
+and a Homebrew Channel repository lists an id once, so every IPK gets its own
+repository: <prefix>-<slug>.repo.json, where the slug is derived from the IPK
+name's suffix after "_arm_" with underscores normalized to hyphens
+(webos25-26, webos23-24, webos6-22).
 
 The manifest fields match webosbrew-gen-manifest. URLs point at the GitHub release <tag> of
 <repo>; the repository's manifestUrl uses releases/latest so a channel subscription follows
@@ -106,6 +107,24 @@ def main() -> int:
     else:
         release_prefix = ""
 
+    variant_meta = {
+        "webos25-26": (
+            "webOS 25-26",
+            "Factory webOS 25 & 26 build (2025+ LG TVs, native glibc 2.38, libass 0.17.4 ASS/SSA)",
+            "Factory webOS 25 & 26 build (2025+ LG TVs, native libass ASS/SSA)",
+        ),
+        "webos23-24": (
+            "webOS 23-24",
+            "webOS 23 & 24 + 2022–2024 Re:New build (native glibc 2.35, libass 0.17.4 ASS/SSA)",
+            "webOS 23 & 24 + Re:New build (native libass ASS/SSA)",
+        ),
+        "webos6-22": (
+            "webOS 6-22",
+            "webOS 6–22 build (LG C1/G1/B1 & un-updated 2022 models, bundled glibc 2.41 + libass 0.17.4 ASS/SSA)",
+            "webOS 6–22 build (bundled runtime + native libass ASS/SSA)",
+        ),
+    }
+
     base = f"https://github.com/{args.repo}"
     icon_uri = f"https://raw.githubusercontent.com/{args.repo}/{args.tag}/webos/meta/icon.png"
     seen_slugs = set()
@@ -121,16 +140,21 @@ def main() -> int:
                                 f"{base}/releases/download/{args.tag}/{ipk.name}")
         manifest_name = f"{args.prefix}-{slug}.manifest.json"
 
-        os_label = variant.replace("webos", "webOS ")
+        os_label, long_detail, short_detail = variant_meta.get(
+            slug,
+            (
+                variant.replace("webos", "webOS "),
+                f"{variant.replace('webos', 'webOS ')} build, native libass 0.17.4 ASS/SSA subtitles",
+                f"{variant.replace('webos', 'webOS ')} build, native libass ASS/SSA",
+            ),
+        )
         title = f"{manifest['title']} ({os_label})"
         manifest["title"] = title
         manifest["appDescription"] = (
-            f"{release_prefix}Plex & Jellyfin client for LG webOS TVs "
-            f"({os_label} build, native libass 0.17.4 ASS/SSA subtitles)"
+            f"{release_prefix}Plex, Jellyfin & Emby client for LG webOS TVs — {long_detail}"
         )
         short_desc = (
-            f"{release_prefix}Plex & Jellyfin client for LG webOS TVs "
-            f"({os_label} build, native libass ASS/SSA)"
+            f"{release_prefix}Plex, Jellyfin & Emby client for LG webOS TVs — {short_detail}"
         )
 
         # The manifest is embedded as well as linked: Glasshouse only lists entries carrying it inline.

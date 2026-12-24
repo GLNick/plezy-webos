@@ -325,6 +325,9 @@ void VideoPlayer::OnInitialized() {
 void VideoPlayer::OnPlayCompleted() {
   if (looping_) {
     if (!removed_ && !reload_ && looping_) {
+      // GetPosition() reports max(seek_position_, current position). Resetting
+      // seek_position_ prevents a looped clip from reporting a stale seek target.
+      seek_position_ = 0;
       player_.seek(0,true);
       if (request_play_) {
         Play();

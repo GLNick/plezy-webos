@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:plezy/mpv/player/platform/webos_libass_engine.dart';
 import 'package:plezy/services/device_performance.dart';
 
 void main() {
@@ -89,6 +90,47 @@ void main() {
       DevicePerformance.debugReset(autoReduced: true, override: VisualEffectsSetting.auto);
       detectAt(2160);
       expect(DevicePerformance.displayBudgetFactor(), 1.0);
+    });
+  });
+
+  group('tight-RAM webOS tier (MemAvailable)', () {
+    test('parses MemAvailable from realistic LG C1 /proc/meminfo', () {
+      const memInfo = '''
+MemTotal:        2678680 kB
+MemFree:          112400 kB
+MemAvailable:     537616 kB
+Buffers:           24100 kB
+''';
+      expect(DevicePerformance.parseMemTotalBytes(memInfo), 2678680 * 1024);
+      expect(DevicePerformance.parseMemAvailableBytes(memInfo), 537616 * 1024);
+      expect(DevicePerformance.isTightRamAvailable(DevicePerformance.parseMemAvailableBytes(memInfo)), isTrue);
+    });
+
+    test('triggers tight-RAM below 768 MiB and clears at/above 768 MiB', () {
+      expect(DevicePerformance.isTightRamAvailable(null), isFalse);
+      expect(DevicePerformance.isTightRamAvailable(518 << 20), isTrue);
+      expect(DevicePerformance.isTightRamAvailable((768 << 20) - 1), isTrue);
+      expect(DevicePerformance.isTightRamAvailable(768 << 20), isFalse);
+      expect(DevicePerformance.isTightRamAvailable(1200 << 20), isFalse);
+    });
+
+    test('debugReset(availMemBytes) enables isTightRam without forcing isReduced', () {
+      DevicePerformance.debugReset(
+        autoReduced: false,
+        override: VisualEffectsSetting.auto,
+        totalMemBytes: 2678680 * 1024,
+        availMemBytes: 518 << 20,
+      );
+      expect(DevicePerformance.isTightRam, isTrue);
+      expect(DevicePerformance.isReduced, isFalse);
+      expect(DevicePerformance.describeSync(), contains('avail:518MiB tight'));
+    });
+
+    test('WebosLibassController caps frame size to 720p on tight RAM and 1080p otherwise', () {
+      expect(WebosLibassController.capFrameSize(1920, 1080, tightRam: true), (1280, 720));
+      expect(WebosLibassController.capFrameSize(1920, 1080, tightRam: false), (1920, 1080));
+      expect(WebosLibassController.capFrameSize(3840, 2160, tightRam: true), (1280, 720));
+      expect(WebosLibassController.capFrameSize(3840, 2160, tightRam: false), (1920, 1080));
     });
   });
 }

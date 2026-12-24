@@ -1,7 +1,8 @@
-# webOS Compatibility Patching (webOS 6-24 Package)
+# webOS Compatibility Patching (`webos23-24` & `webos6-22` Packages)
 
-Background on why the `_arm_webos6-24.ipk` package exists, what `scripts/webos/build_32bit_ipk.sh`
-changes, how the missing video function is handled, and the known risks. See `BUILD_WEBOS.md` for
+Background on why the `_arm_webos23-24.ipk` (formerly `webos6-24`) and `_arm_webos6-22.ipk`
+packages exist, what `scripts/webos/build_32bit_ipk.sh` and `scripts/webos/build_webos6_22_ipk.sh`
+change, how the missing video function is handled, and the known risks. See `BUILD_WEBOS.md` for
 build steps.
 
 Unless stated otherwise, these findings come from static analysis: `readelf` and symbol checks of
@@ -117,13 +118,15 @@ window. webOS 24 and 25 do not have it.
   in a Developer Mode temp folder, so settings and the Plex token are world-writable. If
   `/media/developer/temp` is not usable, data goes to `/tmp` and is lost on reboot. The
   redirection applies on every TV, including those where the normal app folder works.
-- **Package label overstates support.** The patched package still needs glibc up to 2.35:
-  `libflutter_engine.so` needs `GLIBC_2.32` to `GLIBC_2.35`, and the executable,
-  `libflutter_webos_media.so` and `libvideo_player_webos_plugin.so` need `GLIBC_2.32` to
-  `GLIBC_2.34`. webOS 24 (glibc 2.35) is fine. webOS 23 (8.3.0, glibc 2.31) and older are expected
-  to fail at load despite the `webos6-24` name.
+- **True minimum glibc of `webos23-24` (`glibc 2.35`).** The patched native-glibc package still
+  needs glibc up to 2.35: `libflutter_engine.so` needs `GLIBC_2.32` to `GLIBC_2.35`, and the
+  executable, `libflutter_webos_media.so` and `libvideo_player_webos_plugin.so` need `GLIBC_2.32`
+  to `GLIBC_2.34`. webOS 24 (glibc 2.35) and Re:New-updated 2022–2024 TVs are fine; older webOS
+  6–22 TVs (`glibc 2.28–2.31`) and un-updated webOS 23 (`8.3.0`) should use the dedicated
+  **`_arm_webos6-22.ipk`** package (`scripts/webos/build_webos6_22_ipk.sh`), which bundles Debian 13
+  `armel` `glibc 2.41`, `libsqlite3.so.0`, the NDK C++ runtime, and Wayland/EGL/SDL2 shims.
 - **The webOS 25-26 label.** The 10.2.0 data lacks glibc 2.38 functions and
-  `NDL_MediaInitWithWindowId`, so webOS 25 most likely needs the `webos6-24` package as well.
+  `NDL_MediaInitWithWindowId`, so Re:New-updated webOS 25 TVs should use `webos23-24` as well.
 - **Engine updates can break the patch silently.** The `wl_webos_shell` patch searches for an exact
   byte sequence. If an LG engine update changes it, the script skips the patch without an error and
   produces a package that fails at window creation on older TVs.

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:cached_network_image_ce/cached_network_image.dart'
-    show FileResponse, HttpInterceptor, HttpRequestData, HttpRequestHandler;
+    show FileResponse, HttpExceptionWithStatus, HttpInterceptor, HttpRequestData, HttpRequestHandler;
 // CE's public conditional export hides the IO-only httpClientFactory parameter
 // behind a narrower unsupported-platform stub.
 // ignore: implementation_imports
@@ -68,6 +68,11 @@ class PlexImageCacheManager extends ce_cache.DefaultCacheManager {
     bool withProgress = false,
   }) {
     final redacted = redactArtworkUrl(url);
+    if (isKnownNotFoundArtworkUrl(redacted)) {
+      return Stream<FileResponse>.error(
+        HttpExceptionWithStatus(404, 'Cached HTTP 404', uri: Uri.tryParse(redacted)),
+      );
+    }
     if (redacted == url) return super.getFileStream(url, key: key, headers: headers, withProgress: withProgress);
     return super.getFileStream(
       redacted,
@@ -103,6 +108,43 @@ final _artworkCredentialParam = RegExp(
 /// [url] with every credential value blanked: what the artwork cache records.
 @visibleForTesting
 String redactArtworkUrl(String url) => url.replaceAllMapped(_artworkCredentialParam, (match) => match[1]!);
+
+/// Bounded session-lifetime LRU negative cache of artwork URLs that returned a
+/// permanent HTTP 404. Keyed by [redactArtworkUrl] so tokens are never stored
+/// and matches survive token refreshes. Prevents scroll/focus rebuilds from
+/// hammering the server with hundreds of identical 404 requests.
+const int kMaxNotFoundArtworkEntries = 1024;
+final LinkedHashSet<String> _notFoundArtworkUrls = LinkedHashSet<String>();
+
+bool isKnownNotFoundArtworkUrl(String? url) {
+  if (url == null || url.isEmpty) return false;
+  final key = redactArtworkUrl(url);
+  if (!_notFoundArtworkUrls.contains(key)) return false;
+  // Touch for LRU recency.
+  _notFoundArtworkUrls.remove(key);
+  _notFoundArtworkUrls.add(key);
+  return true;
+}
+
+/// Records [url] as permanently missing (HTTP 404). Returns `true` if this is
+/// the first time the URL was recorded in this session (useful for logging once).
+bool rememberNotFoundArtworkUrl(String? url) {
+  if (url == null || url.isEmpty) return false;
+  final key = redactArtworkUrl(url);
+  final existed = _notFoundArtworkUrls.remove(key);
+  if (_notFoundArtworkUrls.length >= kMaxNotFoundArtworkEntries) {
+    _notFoundArtworkUrls.remove(_notFoundArtworkUrls.first);
+  }
+  _notFoundArtworkUrls.add(key);
+  return !existed;
+}
+
+@visibleForTesting
+int get debugNotFoundArtworkCacheSize => _notFoundArtworkUrls.length;
+
+void clearNotFoundArtworkUrls() {
+  _notFoundArtworkUrls.clear();
+}
 
 /// Request header carrying the credentialed URL from
 /// [PlexImageCacheManager.getFileStream] to [_ArtworkCredentialInterceptor].
@@ -176,6 +218,9 @@ class _SharedHttpClient extends http.BaseClient {
       // an empty body it never reads anyway. Status set mirrors CE 4.6.4
       // _downloadFile; recheck if the pinned dep is ever bumped.
       if (response.statusCode != 200 && response.statusCode != 202) {
+        if (response.statusCode == 404) {
+          rememberNotFoundArtworkUrl(request.url.toString());
+        }
         release();
         unawaited(response.stream.drain<void>().catchError((_) {}));
         return http.StreamedResponse(

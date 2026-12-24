@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../../services/device_performance.dart';
 import '../../../utils/app_logger.dart';
 import '../../../utils/happy_eyeballs.dart';
 
@@ -3649,10 +3650,22 @@ class WebosMkvSubtitleExtractor {
   static const int kPrefetchLookbehindMs = 3000;
   static const int kPrefetchLookaheadMs = 15000;
   static const int kMaxPrefetchBytes = 14 * 1024 * 1024;
+  static const int kTightRamMaxPrefetchBytes = 6 * 1024 * 1024;
   static const int kMaxCuesFetchBytes = 2 * 1024 * 1024;
   static const int kMaxTracksFetchBytes = 8 * 1024 * 1024;
   static const int kMaxAttachmentsFetchBytes = 48 * 1024 * 1024;
+  static const int kTightRamMaxAttachmentsFetchBytes = 8 * 1024 * 1024;
   static const int kMaxRangeProbeScanBytes = 6 * 1024 * 1024;
+  static const int kTightRamMaxRangeProbeScanBytes = 3 * 1024 * 1024;
+  static const int kTightRamTextLookaheadMs = 45000;
+  static const int kTightRamPgsLookaheadMs = 15000;
+
+  static int get _effectiveMaxPrefetchBytes =>
+      DevicePerformance.isTightRam ? kTightRamMaxPrefetchBytes : kMaxPrefetchBytes;
+  static int get _effectiveMaxAttachmentsFetchBytes =>
+      DevicePerformance.isTightRam ? kTightRamMaxAttachmentsFetchBytes : kMaxAttachmentsFetchBytes;
+  static int get _effectiveMaxRangeProbeScanBytes =>
+      DevicePerformance.isTightRam ? kTightRamMaxRangeProbeScanBytes : kMaxRangeProbeScanBytes;
 
   final String url;
   final Map<String, String>? headers;
@@ -3812,7 +3825,9 @@ class WebosMkvSubtitleExtractor {
 
   bool get _activeTrackIsPgs => _isPgsTrack(_activeTrackNumber);
 
-  int get _lookaheadWindowMs => _activeTrackIsPgs ? kPgsLookaheadMs : kTextLookaheadMs;
+  int get _lookaheadWindowMs => _activeTrackIsPgs
+      ? (DevicePerformance.isTightRam ? kTightRamPgsLookaheadMs : kPgsLookaheadMs)
+      : (DevicePerformance.isTightRam ? kTightRamTextLookaheadMs : kTextLookaheadMs);
 
   int? get activeTrackNumber => _activeTrackNumber;
 
@@ -5009,7 +5024,7 @@ class WebosMkvSubtitleExtractor {
         final attBuf = await _fetchExactEbmlElement(
           _attachmentsOffset!,
           expectedId: 0x1941A469,
-          maxBytes: kMaxAttachmentsFetchBytes,
+          maxBytes: _effectiveMaxAttachmentsFetchBytes,
           knownTotalSize: _attachmentsTotalSize,
         );
         if (attBuf != null && !_disposed) {
@@ -5365,9 +5380,10 @@ class WebosMkvSubtitleExtractor {
 
     final startOffset = _findClusterOffsetForTime(windowStartMs);
     final nextAfterEnd = _findNextClusterOffsetAfterTime(windowEndMs, startOffset);
+    final maxPrefetchBytes = _effectiveMaxPrefetchBytes;
     final endOffset = nextAfterEnd != null
-        ? math.min(nextAfterEnd - 1, startOffset + kMaxPrefetchBytes - 1)
-        : (startOffset + kMaxPrefetchBytes - 1);
+        ? math.min(nextAfterEnd - 1, startOffset + maxPrefetchBytes - 1)
+        : (startOffset + maxPrefetchBytes - 1);
     if (endOffset <= startOffset) return;
 
     _cancelActivePrefetch();
@@ -5419,7 +5435,7 @@ class WebosMkvSubtitleExtractor {
             return;
           }
           bytesReceived += chunk.length;
-          if (bytesReceived > kMaxPrefetchBytes) {
+          if (bytesReceived > maxPrefetchBytes) {
             sub?.cancel();
             if (!completer.isCompleted) completer.complete();
             return;
@@ -5570,7 +5586,7 @@ class WebosMkvSubtitleExtractor {
     int expectedGen,
   ) async {
     if (_disposed || expectedGen != _streamGeneration || probeOffset >= maxEndOffset) return null;
-    final endExclusive = math.min(maxEndOffset, probeOffset + kMaxRangeProbeScanBytes);
+    final endExclusive = math.min(maxEndOffset, probeOffset + _effectiveMaxRangeProbeScanBytes);
     if (endExclusive - probeOffset < 16) return null;
 
     HttpClientRequest? req;
@@ -5699,7 +5715,7 @@ class WebosMkvSubtitleExtractor {
       if (found == null) {
         // Large high-bitrate Cluster (>6 MB) with no Cluster header inside the initial
         // window: step forward once before narrowing `hiByte`, never aborting to byte 0!
-        final steppedOffset = probeOffset + kMaxRangeProbeScanBytes;
+        final steppedOffset = probeOffset + _effectiveMaxRangeProbeScanBytes;
         if (steppedOffset < hiByte - 64 * 1024) {
           found = await _probeClusterAtOrAfter(steppedOffset, hiByte, expectedGen);
           if (_disposed || expectedGen != _streamGeneration) return null;

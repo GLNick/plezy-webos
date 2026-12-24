@@ -3,12 +3,14 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:cached_network_image_ce/cached_network_image.dart' show HttpExceptionWithStatus;
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:plezy/widgets/app_icon.dart';
 
 import '../media/media_server_client.dart';
 import '../services/device_performance.dart';
+import '../services/image_cache_service.dart';
 import '../utils/app_logger.dart';
 import '../utils/media_image_helper.dart';
 import '../utils/obfuscation_utils.dart';
@@ -496,6 +498,17 @@ class _OptimizedMediaImageState extends State<OptimizedMediaImage> {
       return _buildFallback(context);
     }
 
+    // Short-circuit known permanent 404 artwork URLs before creating an Image
+    // stream so focus/scroll rebuilds never re-request missing server files or
+    // flood the runtime log.
+    if (isKnownNotFoundArtworkUrl(imageUrl)) {
+      final cached404 = HttpExceptionWithStatus(404, 'Cached HTTP 404', uri: Uri.tryParse(redactArtworkUrl(imageUrl)));
+      if (widget.errorWidget != null) {
+        return widget.errorWidget!(context, imageUrl, cached404);
+      }
+      return _buildErrorWidget(context, cached404);
+    }
+
     final scaledWidth = renderWidth * pixelRatio;
     final scaledHeight = renderHeight * pixelRatio;
     final (memWidth, memHeight) = MediaImageHelper.getMemCacheDimensions(
@@ -538,6 +551,7 @@ class _OptimizedMediaImageState extends State<OptimizedMediaImage> {
 
     return _FadeInNetworkImage(
       image: resizedProvider,
+      imageUrl: imageUrl,
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
@@ -552,12 +566,16 @@ class _OptimizedMediaImageState extends State<OptimizedMediaImage> {
 
   ImageErrorWidgetBuilder _networkErrorBuilder(String imageUrl) {
     return (context, error, stackTrace) {
-      _imageFailureCount++;
-      final now = DateTime.now();
-      if (now.difference(_lastFailureLog) >= _logInterval) {
-        appLogger.w('Image load failed ($_imageFailureCount since last log): $error');
-        _imageFailureCount = 0;
-        _lastFailureLog = now;
+      final is404 = error is HttpExceptionWithStatus && error.statusCode == 404;
+      final shouldCount = !is404 || rememberNotFoundArtworkUrl(imageUrl);
+      if (shouldCount) {
+        _imageFailureCount++;
+        final now = DateTime.now();
+        if (now.difference(_lastFailureLog) >= _logInterval) {
+          appLogger.w('Image load failed ($_imageFailureCount since last log): $error');
+          _imageFailureCount = 0;
+          _lastFailureLog = now;
+        }
       }
       if (widget.errorWidget != null) {
         return widget.errorWidget!(context, imageUrl, error);
@@ -730,6 +748,7 @@ class ClearLogoImage extends StatelessWidget {
 class _FadeInNetworkImage extends StatefulWidget {
   const _FadeInNetworkImage({
     required this.image,
+    required this.imageUrl,
     required this.width,
     required this.height,
     required this.fit,
@@ -742,6 +761,7 @@ class _FadeInNetworkImage extends StatefulWidget {
   });
 
   final ImageProvider image;
+  final String imageUrl;
   final double? width;
   final double? height;
   final BoxFit fit;
@@ -778,7 +798,7 @@ class _FadeInNetworkImageState extends State<_FadeInNetworkImage> with SingleTic
         if (_placeholderVisible) {
           setState(() => _placeholderVisible = false);
         }
-      } else {
+      } else if (!isKnownNotFoundArtworkUrl(widget.imageUrl)) {
         // Image stream had not produced a frame or errored while offstage: evict stale key & force fresh resolve
         PaintingBinding.instance.imageCache.evict(widget.image);
         setState(() {
