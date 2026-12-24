@@ -22,6 +22,7 @@ import '../media/media_backend.dart';
 import '../media/media_display_criteria.dart';
 import '../media/media_server_user_profile.dart';
 import '../media/media_item.dart';
+import '../media/media_kind.dart';
 import '../media/media_item_types.dart';
 import '../media/media_server_client.dart';
 import '../media/episode_collection.dart';
@@ -122,6 +123,7 @@ import 'video_player/tv_background_suspend_state.dart';
 import 'video_player/visual_effects_controller.dart';
 import 'video_player/widgets/player_prompt_overlays.dart';
 import '../widgets/overlay_sheet.dart';
+import '../widgets/rating_bottom_sheet.dart';
 import '../widgets/video_controls/player_chrome_controller.dart';
 import '../widgets/video_controls/video_controls.dart';
 import '../widgets/video_controls/widgets/player_toast_indicator.dart';
@@ -1028,6 +1030,9 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   /// Releases the Windows fullscreen-change binding (see [_onFullscreenChanged]).
   VoidCallback? _releaseFullscreenListener;
+  StreamSubscription<AnimeCompletedEvent>? _animeCompletedSub;
+  MediaItem? _pendingCompletedAnimeEpisode;
+  MediaServerClient? _pendingCompletedAnimeClient;
 
   /// Releases the PiP state binding; attached and detached with the PiP
   /// feature (see [_attachPipStateListener]).
@@ -1421,6 +1426,7 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     // Fullscreen entered from here on is the player's to drop; whatever was
     // already fullscreen belongs to the app window (#1624).
     FullscreenStateManager().beginScope();
+    _animeCompletedSub = TrackerCoordinator.instance.animeCompletedStream.listen(_onAnimeCompleted);
 
     // iPhone Duo: horizontal status bar while playing, so the video and its
     // controls get the full width instead of sharing it with the vertical bar.
@@ -2335,6 +2341,16 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
     final completer = Completer<void>();
     _routeExitOperation = completer.future;
     final onHome = _companionRemote.savedOnHome;
+    final completedAnimeEpisode = _pendingCompletedAnimeEpisode;
+    final completedAnimeClient = _pendingCompletedAnimeClient;
+    final exitingEpisode = _currentMetadata;
+    final exitingClient = !widget.isLive && !_isOfflinePlayback ? _getMediaServerClient(context) : null;
+    final shouldWatchLateAnimeCompletion =
+        completedAnimeEpisode == null &&
+        exitingClient != null &&
+        SettingsService.instance.read(SettingsService.promptRateCompletedAnime);
+    _pendingCompletedAnimeEpisode = null;
+    _pendingCompletedAnimeClient = null;
     final navigationReady = Completer<void>();
     final deadline = Timer(_routeExitNavigationBudget, navigationReady.complete);
     final cleanup = Future<void>.sync(() => _shutdownVideo(pauseForRouteExit: !stop));
@@ -2353,12 +2369,125 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
         await navigationReady.future;
         deadline.cancel();
         _removePlayerRoute(navigator, route, navigateHome: navigateHome, onHome: onHome);
+        if (completedAnimeEpisode != null && completedAnimeClient != null) {
+          _scheduleCompletedAnimeRatingPrompt(navigator, completedAnimeEpisode, completedAnimeClient);
+        } else if (shouldWatchLateAnimeCompletion) {
+          _watchLateAnimeCompletionAfterExit(navigator, exitingEpisode, exitingClient);
+        }
         completer.complete();
       } catch (error, stackTrace) {
         completer.completeError(error, stackTrace);
       }
     }());
     return completer.future;
+  }
+
+  static void _watchLateAnimeCompletionAfterExit(
+    NavigatorState navigator,
+    MediaItem episode,
+    MediaServerClient client,
+  ) {
+    StreamSubscription<AnimeCompletedEvent>? sub;
+    Timer? timeout;
+    void cleanup() {
+      timeout?.cancel();
+      timeout = null;
+      sub?.cancel();
+      sub = null;
+    }
+
+    sub = TrackerCoordinator.instance.animeCompletedStream.listen((event) {
+      if (event.ratingKey != episode.id) return;
+      cleanup();
+      if (navigator.mounted) {
+        _scheduleCompletedAnimeRatingPrompt(navigator, episode, client);
+      }
+    });
+    timeout = Timer(const Duration(seconds: 4), cleanup);
+  }
+
+  void _onAnimeCompleted(AnimeCompletedEvent event) {
+    if (!mounted || _shuttingDown || widget.isLive || _isOfflinePlayback) return;
+    if (!SettingsService.instance.read(SettingsService.promptRateCompletedAnime)) return;
+    final current = _currentMetadata;
+    if (event.ratingKey != current.id) return;
+    if (_pendingCompletedAnimeEpisode?.id == current.id) return;
+    final client = _getMediaServerClient(context);
+    if (client == null) return;
+    _pendingCompletedAnimeEpisode = current;
+    _pendingCompletedAnimeClient = client;
+  }
+
+  static String _formatCompletedAnimeRatingSubtitle(MediaItem item) {
+    if (item.kind == MediaKind.episode) {
+      final showName = (item.grandparentTitle ?? '').trim();
+      final seasonTitle = (item.parentTitle ?? '').trim();
+      final seasonLabel = seasonTitle.isNotEmpty
+          ? seasonTitle
+          : (item.parentIndex != null ? 'Season ${item.parentIndex}' : '');
+      if (showName.isNotEmpty && seasonLabel.isNotEmpty) {
+        return '$showName · $seasonLabel';
+      }
+      if (showName.isNotEmpty) return showName;
+      if (seasonLabel.isNotEmpty) return seasonLabel;
+    }
+    return (item.title ?? '').trim();
+  }
+
+  static void _scheduleCompletedAnimeRatingPrompt(
+    NavigatorState navigator,
+    MediaItem completedItem,
+    MediaServerClient client,
+  ) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(() async {
+        if (!navigator.mounted) return;
+        MediaItem serverTarget = completedItem;
+        if (completedItem.kind == MediaKind.episode &&
+            completedItem.grandparentId != null &&
+            completedItem.grandparentId!.isNotEmpty) {
+          final showId = completedItem.grandparentId!;
+          try {
+            final fetched = await client.fetchItem(showId).timeout(const Duration(seconds: 2));
+            if (fetched != null) {
+              serverTarget = fetched;
+            } else {
+              serverTarget = MediaItem(
+                id: showId,
+                backend: completedItem.backend,
+                kind: MediaKind.show,
+                title: completedItem.grandparentTitle ?? completedItem.title,
+                serverId: completedItem.serverId,
+                serverName: completedItem.serverName,
+              );
+            }
+          } catch (_) {
+            serverTarget = MediaItem(
+              id: showId,
+              backend: completedItem.backend,
+              kind: MediaKind.show,
+              title: completedItem.grandparentTitle ?? completedItem.title,
+              serverId: completedItem.serverId,
+              serverName: completedItem.serverName,
+            );
+          }
+        }
+        if (!navigator.mounted) return;
+        final subtitle = _formatCompletedAnimeRatingSubtitle(completedItem);
+        await showModalBottomSheet<void>(
+          context: navigator.context,
+          isScrollControlled: true,
+          showDragHandle: true,
+          constraints: const BoxConstraints(maxWidth: 520),
+          builder: (_) => RatingBottomSheet(
+            item: serverTarget,
+            trackerItem: completedItem,
+            serverClient: client,
+            subtitle: subtitle.isNotEmpty ? subtitle : null,
+          ),
+        );
+      }());
+    });
   }
 
   /// Handle back button press. In a Watch Together room this leaves the
@@ -2533,6 +2662,8 @@ class VideoPlayerScreenState extends State<VideoPlayerScreen>
 
     _stillWatchingTimer?.cancel();
     _stillWatchingCountdown.dispose();
+    _animeCompletedSub?.cancel();
+    _animeCompletedSub = null;
 
     _liveSeek.dispose();
     _relativeSkip.dispose();

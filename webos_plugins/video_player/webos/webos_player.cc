@@ -618,9 +618,10 @@ void WebOSPlayer::execPaused() {
 }
 
 void WebOSPlayer::execSeekDone() {
-  if (has_pending_seek_.exchange(false)) {
-    current_ = pending_seek_position_.load();
-  }
+  // Do not overwrite current_ with pending_seek_position_: hardware decoders
+  // snap to the nearest preceding keyframe (often 2-8s earlier), so keep
+  // reporting actual decoded currentTime events rather than a fabricated target.
+  has_pending_seek_.store(false);
   delegate_->OnSeekCompleted();
 }
 

@@ -803,14 +803,28 @@ class WebosSubtitleClock extends ChangeNotifier {
   double _playbackRate = 1.0;
   bool _hasReported = false;
   bool _awaitingPostSeekTick = false;
+  bool _holdBlankUntilPostSeekTick = false;
+  int _subDelayMs = 0;
 
   bool get hasReportedPosition => _hasReported;
   bool get isPlaying => _isPlaying;
   double get playbackRate => _playbackRate;
+  int get subDelayMs => _subDelayMs;
+
+  void setSubDelayMs(int delayMs) {
+    if (_subDelayMs == delayMs) return;
+    _subDelayMs = delayMs;
+    notifyListeners();
+  }
 
   bool get isAwaitingPostSeekTick {
     _maybeExpireSeekCooldown();
     return _awaitingPostSeekTick;
+  }
+
+  bool get isSeekingBlank {
+    _maybeExpireSeekCooldown();
+    return _awaitingPostSeekTick && _holdBlankUntilPostSeekTick;
   }
 
   int get seekCooldownRemainingMs {
@@ -824,6 +838,7 @@ class WebosSubtitleClock extends ChangeNotifier {
         _seekCooldownWatch.isRunning &&
         _seekCooldownWatch.elapsedMilliseconds > _kSeekCooldownFallbackMs) {
       _awaitingPostSeekTick = false;
+      _holdBlankUntilPostSeekTick = false;
       _seekCooldownWatch.stop();
       if (_isPlaying) {
         _watch
@@ -853,6 +868,8 @@ class WebosSubtitleClock extends ChangeNotifier {
     _playbackRate = 1.0;
     _hasReported = false;
     _awaitingPostSeekTick = false;
+    _holdBlankUntilPostSeekTick = false;
+    _subDelayMs = 0;
     notifyListeners();
   }
 
@@ -862,13 +879,17 @@ class WebosSubtitleClock extends ChangeNotifier {
   /// Called immediately when the user or intro-skipper triggers a seek.
   /// Freezes the subtitle clock at the target position while the hardware decoder buffers,
   /// preventing the stopwatch from running ~1s ahead before video playback resumes.
-  void notifySeek(int targetPosMs) {
+  /// When [holdBlankUntilTick] is true, subtitle overlays stay blank until the first
+  /// real post-seek hardware position arrives, preventing a flash of the target-time
+  /// subtitle when the decoder snaps backward to an earlier keyframe.
+  void notifySeek(int targetPosMs, {bool holdBlankUntilTick = false}) {
     if (targetPosMs < 0) return;
     _hasReported = true;
     _anchorPosMs = targetPosMs;
     _lastRawPosMs = targetPosMs;
     _seekTargetPosMs = targetPosMs;
     _awaitingPostSeekTick = true;
+    _holdBlankUntilPostSeekTick = holdBlankUntilTick;
     _watch.reset();
     _watch.stop();
     _seekCooldownWatch
@@ -919,6 +940,7 @@ class WebosSubtitleClock extends ChangeNotifier {
         // First real hardware progress tick after seek (including up to 10s
         // preceding-keyframe snap-back): snap cleanly and resume the 60 Hz ticker.
         _awaitingPostSeekTick = false;
+        _holdBlankUntilPostSeekTick = false;
         _seekCooldownWatch.stop();
         _seekTargetPosMs = null;
         _anchorPosMs = rawPosMs;
@@ -942,6 +964,7 @@ class WebosSubtitleClock extends ChangeNotifier {
       }
       // Cooldown expired: settle at the reported hardware position and resume ticker.
       _awaitingPostSeekTick = false;
+      _holdBlankUntilPostSeekTick = false;
       _seekCooldownWatch.stop();
       _seekTargetPosMs = null;
       _anchorPosMs = rawPosMs;
@@ -980,9 +1003,9 @@ class WebosSubtitleClock extends ChangeNotifier {
         _watch.reset();
         shouldNotify = true;
       }
-      if (diff.abs() > 80) shouldNotify = true;
-    } else if (diff.abs() > 80) {
-      _anchorPosMs = currentEst + (diff * 0.35).round();
+      if (diff.abs() > 25) shouldNotify = true;
+    } else if (diff.abs() > 25) {
+      _anchorPosMs = currentEst + (diff * 0.55).round();
       if (_isPlaying) {
         _watch
           ..reset()
@@ -1020,8 +1043,10 @@ class WebosSubtitleClock extends ChangeNotifier {
     return _anchorPosMs + (elapsed * _playbackRate).round();
   }
 
-  int get currentPositionMs =>
-      _awaitingPostSeekTick ? _anchorPosMs : (_extrapolatedRawMs + kSceneCutLeadMs);
+  int get currentPositionMs {
+    final base = _awaitingPostSeekTick ? _anchorPosMs : (_extrapolatedRawMs + kSceneCutLeadMs);
+    return math.max(0, base - _subDelayMs);
+  }
 }
 
 /// Persistent subtitle preference store so new episodes automatically activate the
@@ -3177,6 +3202,7 @@ class _MkvTrackInfo {
   final bool isForced;
   final WebosAssDocument? assHeader;
   final Uint8List? rawCodecPrivate;
+  final int defaultDurationMs;
   final int? contentCompAlgo;
   final Uint8List? contentCompSettings;
 
@@ -3222,6 +3248,7 @@ class _MkvTrackInfo {
     this.isForced = false,
     this.assHeader,
     this.rawCodecPrivate,
+    this.defaultDurationMs = 0,
     this.contentCompAlgo,
     this.contentCompSettings,
   });
@@ -3626,7 +3653,7 @@ class WebosMkvSubtitleExtractor {
   static const int kTightRamMaxPrefetchBytes = 6 * 1024 * 1024;
   static const int kMaxCuesFetchBytes = 2 * 1024 * 1024;
   static const int kMaxTracksFetchBytes = 8 * 1024 * 1024;
-  static const int kMaxAttachmentsFetchBytes = 16 * 1024 * 1024;
+  static const int kMaxAttachmentsFetchBytes = 48 * 1024 * 1024;
   static const int kTightRamMaxAttachmentsFetchBytes = 8 * 1024 * 1024;
   static const int kMaxRangeProbeScanBytes = 6 * 1024 * 1024;
   static const int kTightRamMaxRangeProbeScanBytes = 3 * 1024 * 1024;
@@ -4988,7 +5015,6 @@ class WebosMkvSubtitleExtractor {
     if (_attachmentsOffset != null || inlineAttachmentsBuf != null) {
       final inlineBuf = inlineAttachmentsBuf;
       unawaited(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 150));
         if (_disposed) return;
         if (inlineBuf != null) {
           await _parseAndLoadAttachments(inlineBuf, 0, inlineBuf.length);
@@ -5162,6 +5188,7 @@ class WebosMkvSubtitleExtractor {
         bool isForced = false; // Matroska FlagForced (0x55AA) defaults to 0 when omitted
         String? codecPrivStr;
         Uint8List? codecPrivBytes;
+        int defaultDurationMs = 0;
         int? contentCompAlgo;
         Uint8List? contentCompSettings;
 
@@ -5189,6 +5216,11 @@ class WebosMkvSubtitleExtractor {
             lang = utf8.decode(data.sublist(tbStart, tbEnd), allowMalformed: true).trim();
           } else if (tid.value == 0x536E) {
             name = utf8.decode(data.sublist(tbStart, tbEnd), allowMalformed: true).trim();
+          } else if (tid.value == 0x23E383) {
+            final defaultDurNs = _readUint(data, tbStart, tsz.value);
+            if (defaultDurNs > 0) {
+              defaultDurationMs = defaultDurNs ~/ 1000000;
+            }
           } else if (tid.value == 0x63A2 && tsz.value < kMaxTracksFetchBytes) {
             codecPrivBytes = data.sublist(tbStart, tbEnd);
           } else if (tid.value == 0x6D80) {
@@ -5227,6 +5259,7 @@ class WebosMkvSubtitleExtractor {
             isForced: isForced,
             assHeader: assDoc,
             rawCodecPrivate: retainedCodecPrivate,
+            defaultDurationMs: defaultDurationMs,
             contentCompAlgo: contentCompAlgo,
             contentCompSettings: contentCompSettings,
           );
@@ -6366,7 +6399,9 @@ class WebosMkvSubtitleExtractor {
     final dedupMap = _dedupExpiryByTrackNumber[trackInfo.trackNumber]!;
 
     if (trackInfo.isAssOrSsa && onRawAssChunk != null) {
-      final effectiveDurMs = durationMs > 0 ? durationMs : 3500;
+      final effectiveDurMs = durationMs > 0
+          ? durationMs
+          : (trackInfo.defaultDurationMs > 0 ? trackInfo.defaultDurationMs : 3500);
       final dedupKey = 'ass:$cueStartMs:$effectiveDurMs:${rawView.length}:$payloadHash';
       if (dedupMap.containsKey(dedupKey)) return false;
 
@@ -7814,7 +7849,7 @@ class _WebosSubtitleOverlayState extends State<WebosSubtitleOverlay>
   bool _recomputeVisible(int? nowMs) {
     final raw = widget.activeCues.value;
     final List<WebosSubtitleCue> vis;
-    if (raw.isEmpty) {
+    if (raw.isEmpty || WebosSubtitleClock.instance.isSeekingBlank) {
       vis = const [];
     } else if (nowMs == null) {
       vis = List<WebosSubtitleCue>.of(raw);
